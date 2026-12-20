@@ -1,13 +1,13 @@
 {
-  "versionCode": 9,
-  "versionName": "0.9.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.9.0.apk",
-  "notes": "Thêm dòng theo dõi tiêu hao (CPU, GPU, RAM, watt, nhiệt, dữ liệu mạng) bật trong Cấu hình. Hỏi \"anh đang ở đâu\", \"xe đang chạy bao nhiêu\". Mở ứng dụng khác bằng giọng nói: \"mở YouTube\".",
+  "versionCode": 10,
+  "versionName": "0.10.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.10.0.apk",
+  "notes": "Cấu hình gọn theo nhóm, AI tự nghĩ lời chào, báo mới: VietGame, GenK, Autopro, Moveek.",
   "sources": [
-    "https://vnexpress.net/rss/tin-moi-nhat.rss",
-    "https://tuoitre.vn/rss/tin-moi-nhat.rss",
-    "https://thanhnien.vn/rss/home.rss",
-    "https://dantri.com.vn/rss/home.rss"
+    "https://vietgame.asia/tin-game/",
+    "https://genk.vn/",
+    "https://autopro.com.vn/index.rss",
+    "https://moveek.com/tin-tuc/"
   ],
   "rules": {
     "adTitles": [],

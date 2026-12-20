@@ -151,10 +151,11 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
             val doc = Jsoup.parse(body, res.url().toString())
             val rss = doc.select("link[type=application/rss+xml], link[type=application/atom+xml]")
                 .firstOrNull()?.absUrl("href")
-            if (!rss.isNullOrBlank()) {
-                runCatching { parseFeed(get(rss).body(), rss) }.getOrNull()?.takeIf { it.isNotEmpty() }
-                    ?: scrapeHome(doc)
-            } else scrapeHome(doc)
+            // Trang chuyên mục (vd. /tin-game/): ưu tiên bài trên chính trang đó, RSS chung của báo chỉ là dự phòng
+            val isSection = runCatching { URI(url).path.trim('/') }.getOrDefault("").isNotEmpty()
+            val scraped = if (isSection || rss.isNullOrBlank()) scrapeHome(doc) else emptyList()
+            if (scraped.size >= 4 || rss.isNullOrBlank()) scraped
+            else runCatching { parseFeed(get(rss).body(), rss) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: scraped.ifEmpty { scrapeHome(doc) }
         }
     }
 
@@ -178,19 +179,21 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
         val host = runCatching { URI(doc.location()).host }.getOrNull().orEmpty()
         val source = sourceName(doc.location())
         val now = System.currentTimeMillis()
-        return doc.select("h1 a[href], h2 a[href], h3 a[href], a[href][title]")
+        fun pick(selector: String) = doc.select(selector)
             .asSequence()
             .mapNotNull { a ->
-                val href = a.absUrl("href")
+                val href = a.absUrl("href").substringBefore('#')
                 val title = clean(a.attr("title").ifBlank { a.text() })
                 val h = runCatching { URI(href).host }.getOrNull().orEmpty()
                 if (title.split(' ').size < 6 || !h.endsWith(host.removePrefix("www.")) || isAd(title, href)) null
-                else if (!Regex("""\.(html?|htm)$|-\d{5,}|/\d{4}/""").containsMatchIn(href)) null
+                else if (!ARTICLE_LINK.containsMatchIn(href)) null
                 else Article(title, href, source, now, "", "")
             }
             .distinctBy { it.link }
             .take(PER_SOURCE)
             .toList()
+        val first = pick("h1 a[href], h2 a[href], h3 a[href], h4 a[href], a[href][title]")
+        return if (first.size >= 4) first else (first + pick("a[href]")).distinctBy { it.link }.take(PER_SOURCE)
     }
 
     private fun fetchBody(url: String): String {
@@ -263,7 +266,15 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
         private const val JUNK_ATTR =
             "(?i)(^|[\\s_-])(ads?|adv|advert\\w*|banner\\w*|qc|quangcao|quang-cao|sponsor\\w*|tai-tro|taitro|promo\\w*|related\\w*|lien-quan|tinlienquan|tin-lien-quan|recommend\\w*|social|share\\w*|comment\\w*|newsletter|outbrain|taboola|eclick|admicro|adsbygoogle|google-auto-placed|box-category|readmore|xem-them)([\\s_-]|$)"
 
+        /** Link trông giống bài viết: .html, .chn (GenK, Autopro), mã số dài, /năm/, /bai-viet/.../12345 (Moveek), slug dài (VietGame). */
+        private val ARTICLE_LINK = Regex(
+            """\.(html?|htm|chn)$|-\d{5,}|/\d{4}/|/\d{4,}/?$|/[a-z0-9]+(-[a-z0-9]+){4,}/?$""",
+            RegexOption.IGNORE_CASE,
+        )
+
         private val ARTICLE_SELECTORS = listOf(
+            "div.knc-content",                 // GenK, Autopro (VCCorp)
+            "div.detail-cmain", "div#ContentDetail", "div.contentdetail",
             "article.fck_detail",              // VnExpress
             "div.detail-content",              // Tuổi Trẻ, Thanh Niên, Người Lao Động
             "div.singular-content",            // Dân Trí
@@ -286,6 +297,7 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
             "vnexpress" to "VnExpress", "tuoitre" to "Tuổi Trẻ", "thanhnien" to "Thanh Niên",
             "dantri" to "Dân Trí", "vietnamnet" to "Vietnamnet", "znews" to "Znews", "zingnews" to "Znews",
             "nld" to "Người Lao Động", "laodong" to "Lao Động", "24h" to "24h", "vtv" to "VTV",
+            "genk" to "GenK", "autopro" to "Autopro", "vietgame" to "VietGame", "moveek" to "Moveek",
             "baomoi" to "Báo Mới", "cafef" to "CafeF", "vov" to "VOV", "nhandan" to "Nhân Dân",
         )
         private val DATE_FORMATS = listOf(

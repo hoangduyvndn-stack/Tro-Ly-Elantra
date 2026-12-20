@@ -6,6 +6,13 @@ import org.json.JSONArray
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    init {
+        // Bản 0.10: anh Duy thay toàn bộ danh sách báo, xoá danh sách cũ đã lưu trong máy
+        if (sp.getInt(KEY_SOURCES_VER, 0) < SOURCES_VER) {
+            sp.edit().remove(KEY_SOURCES).putInt(KEY_SOURCES_VER, SOURCES_VER).apply()
+        }
+    }
+
     var sources: List<String>
         get() {
             val raw = sp.getString(KEY_SOURCES, null) ?: return RemoteConfig.sources ?: DEFAULT_SOURCES
@@ -36,11 +43,13 @@ class Prefs(context: Context) {
 
     companion object {
         private const val KEY_SOURCES = "sources"
+        private const val KEY_SOURCES_VER = "sources_ver"
+        private const val SOURCES_VER = 2
         val DEFAULT_SOURCES = listOf(
-            "https://vnexpress.net/rss/tin-moi-nhat.rss",
-            "https://tuoitre.vn/rss/tin-moi-nhat.rss",
-            "https://thanhnien.vn/rss/home.rss",
-            "https://dantri.com.vn/rss/home.rss",
+            "https://vietgame.asia/tin-game/",
+            "https://genk.vn/",
+            "https://autopro.com.vn/index.rss",
+            "https://moveek.com/tin-tuc/",
         )
     }
 }

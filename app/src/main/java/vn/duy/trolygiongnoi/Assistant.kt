@@ -1,9 +1,13 @@
 package vn.duy.trolygiongnoi
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.Normalizer
 
 /**
@@ -473,7 +477,33 @@ class Assistant(
         }
     }
 
-    fun greet() = reply(AppConfig.text("loi_chao"))
+    /**
+     * Lời chào do E2B tự nghĩ theo giờ giấc, hoàn cảnh (mở app / lên xe) và vài điều đã nhớ, mỗi lần một khác.
+     * Mô hình chưa sẵn sàng hoặc nghĩ quá lâu thì dùng một câu ngắn chọn ngẫu nhiên.
+     */
+    fun greet(car: Boolean = false) {
+        cancel()
+        val key = if (car) "chao_len_xe" else "loi_chao"
+        val llm = app.llmFast
+        val st = llm.state.value
+        if (st !is LlmManager.State.Ready && st !is LlmManager.State.Loading) { reply(AppConfig.text(key)); return }
+        onText("…")
+        job = scope.launch {
+            val line = runCatching {
+                withTimeoutOrNull(9_000) { llm.state.first { it is LlmManager.State.Ready } } ?: return@runCatching null
+                val facts = if (AppConfig.bool("nho_dai_han")) memory.facts.takeLast(6).joinToString("; ") { it.text } else ""
+                val prompt = AppConfig.contextLine() + "\n" +
+                    (if (car) "Chủ nhà vừa lên xe, điện thoại vừa kết nối Bluetooth xe." else "Chủ nhà vừa mở ứng dụng.") +
+                    (if (facts.isNotBlank()) "\nĐiều bạn biết về chủ nhà: $facts" else "") +
+                    "\nHãy nói một lời chào thật ngắn."
+                val gen = scope.async(Dispatchers.IO) { llm.oneShot(AppConfig.fill(GREET_SYSTEM), prompt, maxTokens = 80, temperature = 1.0) }
+                withTimeoutOrNull(7_000) { gen.await() } ?: run { llm.cancel(); gen.cancel(); null }
+            }.getOrNull()
+            val clean = line?.let { sanitize(it).replace(Regex("^[\"“]|[\"”]$"), "").trim() }
+                ?.takeIf { it.length in 4..240 }
+            reply(clean ?: AppConfig.text(key))
+        }
+    }
     fun say(text: String) { cancel(); reply(text) }
 
     private fun reply(text: String) {
@@ -493,6 +523,10 @@ class Assistant(
         private val NAVIGATE = Regex("chi duong|dan duong|mo ban do|mo google map|dan duong")
         private const val MAX_TITLE_WORDS = 20
         private val SINGLE_PICK = Regex("\\b(chon|doc|nghe|mo) (bai|tin)\\b(?! cac)|\\bbai (ve|noi ve)")
+        private const val GREET_SYSTEM = "Bạn là {ten}, quản gia gia đình thân thiết của {goi} {chu}, xưng \"{xung}\" gọi \"{goi}\", " +
+            "giọng Nam Bộ ấm áp, tự nhiên như người nhà. Chỉ nói đúng một lời chào ngắn (1 đến 2 câu, dưới 25 từ), hợp với giờ giấc và hoàn cảnh, " +
+            "có thể nhắc nhẹ một chi tiết bạn biết về chủ nhà nếu hợp. Mỗi lần nói khác nhau, không dùng câu mẫu, không hỏi dồn, " +
+            "không markdown, không emoji, không giải thích."
         private const val FAST_SYSTEM = "Bạn là bộ lọc tin tức chạy nhanh. Chỉ trả lời đúng định dạng được yêu cầu, không giải thích, không thêm chữ nào khác."
 
         private val STOP = Regex("^(stop|dung|tat|thoi|huy|im)( lai| di| nha| nhe)?( (e ?lan ?tra|elantra|em))?$|(e ?lan ?tra|elantra) (tat|stop|dung|thoi|im|huy)|(stop|tat|dung) (e ?lan ?tra|elantra)")

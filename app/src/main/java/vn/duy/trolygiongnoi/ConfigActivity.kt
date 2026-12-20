@@ -17,7 +17,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
-/** Màn hình Cấu hình: sửa câu nói, chữ giao diện, prompt, tính năng. Lưu là có hiệu lực ngay. */
+/** Màn hình Cấu hình: các mục thu gọn theo nhóm việc. Lưu là có hiệu lực ngay. */
 class ConfigActivity : Activity() {
 
     private val inputs = linkedMapOf<String, () -> String>()
@@ -52,67 +52,55 @@ class ConfigActivity : Activity() {
         scroll.addView(body)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        body.addView(muted("Lưu xong là app dùng ngay, không cần cài lại. Trong câu nói có thể dùng: {ten} tên trợ lý, {chu} tên chủ nhà, {goi} cách gọi chủ nhà, {xung} cách trợ lý xưng, {buoi} sáng/trưa/chiều/tối, {n} số tin, {i} số thứ tự tin, {nguon} tên báo."))
+        body.addView(muted("Chạm vào từng mục để mở. Lưu xong là dùng ngay."))
 
-        var group = ""
+        val sections = linkedMapOf<String, LinearLayout>()
         for (f in AppConfig.FIELDS) {
-            if (f.group != group) {
-                group = f.group
-                body.addView(TextView(this).apply {
-                    text = group
-                    textSize = 18f
-                    setTypeface(typeface, android.graphics.Typeface.BOLD)
-                    setPadding(0, px(22), 0, px(4))
-                })
-            }
-            addField(body, f)
+            val box = sections.getOrPut(f.group) { section(body, f.group, expanded = f.group == AppConfig.G_AI) }
+            addField(box, f)
         }
 
-        // ---- Giọng nói ----
-        body.addView(TextView(this).apply {
-            text = "Giọng nói"
-            textSize = 18f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, px(22), 0, px(4))
-        })
-        body.addView(muted(if ((application as App).voice.enrolled) "Đã huấn luyện giọng anh." else "Chưa huấn luyện giọng."))
-        body.addView(button("Huấn luyện giọng nói") { startActivity(Intent(this, VoiceTrainingActivity::class.java)) }.withTopMargin())
+        // Tin tức: các trang báo
+        sections[AppConfig.G_NEWS]?.let { box ->
+            box.addView(muted("Đang đọc: " + (application as App).prefs.sources.joinToString(", ") { hostOf(it) }), 0)
+            box.addView(button(AppConfig.text("ui_trang_truy_cap") + " (sửa danh sách báo)") {
+                startActivity(Intent(this, SourcesActivity::class.java))
+            }.withTopMargin())
+        }
 
-        // ---- Bluetooth xe ----
-        body.addView(TextView(this).apply {
-            text = "Bluetooth xe"
-            textSize = 18f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, px(22), 0, px(4))
-        })
-        carInfo = muted("")
-        body.addView(carInfo)
-        updateCarInfo()
-        body.addView(button("Chọn Bluetooth của xe") { chooseCar() }.withTopMargin())
-        body.addView(button("Cho phép app tự bật lên khi lên xe") {
-            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName")))
-        }.withTopMargin())
+        // Giọng nói: huấn luyện
+        sections[AppConfig.G_VOICE]?.let { box ->
+            box.addView(muted(if ((application as App).voice.enrolled) "Đã huấn luyện giọng anh." else "Chưa huấn luyện giọng."))
+            box.addView(button("Huấn luyện giọng nói") { startActivity(Intent(this, VoiceTrainingActivity::class.java)) }.withTopMargin())
+        }
 
-        // ---- Bộ nhớ ----
-        body.addView(TextView(this).apply {
-            text = "Bộ nhớ của trợ lý"
-            textSize = 18f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, px(22), 0, px(4))
-        })
-        memoryInfo = muted("")
-        body.addView(memoryInfo)
-        updateMemoryInfo()
-        body.addView(button("Xem / xoá từng ghi nhớ") { showFacts() }.withTopMargin())
-        body.addView(button("Thêm ghi nhớ") { addFactDialog() }.withTopMargin())
-        body.addView(button("Xoá toàn bộ bộ nhớ") { confirmClearMemory() }.withTopMargin())
+        // Trên xe: Bluetooth
+        sections[AppConfig.G_CAR]?.let { box ->
+            carInfo = muted("")
+            box.addView(carInfo)
+            updateCarInfo()
+            box.addView(button("Chọn Bluetooth của xe") { chooseCar() }.withTopMargin())
+            box.addView(button("Cho phép app tự bật lên khi lên xe") {
+                startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName")))
+            }.withTopMargin())
+        }
 
-        body.addView(button("Nghe thử câu chào") {
-            save(silent = true)
-            (application as App).speaker.say(AppConfig.text("loi_chao"))
-        }.withTopMargin())
-        body.addView(button("Sao chép cấu hình (gửi cho Claude)") { copyExport() }.withTopMargin())
-        body.addView(button("Khôi phục tất cả về mặc định") { confirmReset() }.withTopMargin())
+        // Bộ nhớ
+        sections[AppConfig.G_MEM]?.let { box ->
+            memoryInfo = muted("")
+            box.addView(memoryInfo)
+            updateMemoryInfo()
+            box.addView(button("Xem / xoá từng ghi nhớ") { showFacts() }.withTopMargin())
+            box.addView(button("Thêm ghi nhớ") { addFactDialog() }.withTopMargin())
+            box.addView(button("Xoá toàn bộ bộ nhớ") { confirmClearMemory() }.withTopMargin())
+        }
+
+        // Nâng cao
+        sections[AppConfig.G_ADV]?.let { box ->
+            box.addView(muted("Có thể dùng {ten}, {chu}, {goi}, {xung}, {buoi} trong chữ."), 0)
+            box.addView(button("Sao chép cấu hình (gửi cho Claude)") { copyExport() }.withTopMargin())
+            box.addView(button("Khôi phục tất cả về mặc định") { confirmReset() }.withTopMargin())
+        }
         setContentView(root)
     }
 
@@ -272,6 +260,33 @@ class ConfigActivity : Activity() {
     }
 
     // ---- tiện ích giao diện ----
+    /** Một mục thu gọn được: chạm tiêu đề để mở / đóng. */
+    private fun section(parent: LinearLayout, title: String, expanded: Boolean): LinearLayout {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(4), 0, 0, px(8))
+            visibility = if (expanded) View.VISIBLE else View.GONE
+        }
+        val header = TextView(this).apply {
+            textSize = 18f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(getColor(R.color.text))
+            setBackgroundResource(R.drawable.card_bg)
+            setPadding(px(14), px(14), px(14), px(14))
+            fun refresh() { text = (if (content.visibility == View.VISIBLE) "▾  " else "▸  ") + title }
+            refresh()
+            setOnClickListener {
+                content.visibility = if (content.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                refresh()
+            }
+        }
+        parent.addView(header, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(12) })
+        parent.addView(content, LinearLayout.LayoutParams(-1, -2))
+        return content
+    }
+
+    private fun hostOf(url: String) = runCatching { java.net.URI(url).host.removePrefix("www.") }.getOrNull() ?: url
+
     private fun px(v: Int) = (v * dp).toInt()
 
     private fun muted(s: String) = TextView(this).apply {

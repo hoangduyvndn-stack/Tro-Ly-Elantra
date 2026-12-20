@@ -93,7 +93,7 @@ class MainActivity : Activity(), Speaker.Listener {
     private fun greetCar() {
         userLine = ""
         controls.visibility = View.VISIBLE
-        assistant.say(AppConfig.text("chao_len_xe"))
+        assistant.greet(car = true)
     }
 
     private var hudJob: Job? = null
