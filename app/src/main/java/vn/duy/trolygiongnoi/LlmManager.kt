@@ -48,6 +48,7 @@ class LlmManager(private val context: Context, val spec: ModelSpec) {
     private var engine: Engine? = null
     private var conversation: Conversation? = null
     private var turns = 0
+    private var usedChars = 0
     private var configVersion = -1
     private val lock = Mutex()
 
@@ -86,7 +87,7 @@ class LlmManager(private val context: Context, val spec: ModelSpec) {
                         EngineConfig(
                             modelPath = modelFile.absolutePath,
                             backend = backend(),
-                            maxNumTokens = 4096,
+                            maxNumTokens = 8192, // đủ chỗ cho dữ liệu tra mạng + lịch sử trò chuyện
                             cacheDir = context.cacheDir.absolutePath,
                         )
                     )
@@ -106,6 +107,7 @@ class LlmManager(private val context: Context, val spec: ModelSpec) {
 
     private fun newConversation(e: Engine): Conversation {
         turns = 0
+        usedChars = 0
         return e.createConversation(
             ConversationConfig(
                 systemInstruction = Contents.of(AppConfig.systemPrompt()),
@@ -113,7 +115,6 @@ class LlmManager(private val context: Context, val spec: ModelSpec) {
                     topK = 40, topP = 0.95,
                     temperature = (AppConfig.int("sang_tao", 6).coerceIn(1, 10) / 10.0).coerceAtLeast(0.1),
                 ),
-                maxOutputToken = 400, // giữ câu trả lời gọn, đỡ lê thê
             )
         )
     }
@@ -123,12 +124,15 @@ class LlmManager(private val context: Context, val spec: ModelSpec) {
     suspend fun ask(prompt: String, fresh: Boolean = false): Flow<String> {
         val e = engine ?: throw IllegalStateException("Mô hình chưa sẵn sàng")
         val conv = lock.withLock {
-            if (fresh || turns >= AppConfig.int("nho_hoi_thoai", 12).coerceIn(1, 40) || conversation == null || configVersion != AppConfig.version) {
+            // Hội thoại quá dài sẽ vượt giới hạn của mô hình và trả lời rỗng: làm mới trước khi chạm ngưỡng
+            if (fresh || turns >= AppConfig.int("nho_hoi_thoai", 12).coerceIn(1, 40) || conversation == null ||
+                configVersion != AppConfig.version || usedChars + prompt.length * 2 > CHAR_BUDGET) {
                 configVersion = AppConfig.version
                 conversation?.close()
                 conversation = newConversation(e)
             }
             turns++
+            usedChars += prompt.length * 2 // ước lượng cả phần trả lời
             conversation!!
         }
         return conv.sendMessageStream(prompt).map { textOf(it) }.flowOn(Dispatchers.IO)
@@ -235,6 +239,7 @@ class LlmManager(private val context: Context, val spec: ModelSpec) {
 
     companion object {
         private const val TAG = "Llm"
+        private const val CHAR_BUDGET = 16_000
         val E2B = ModelSpec(
             "e2b", "Gemma 4 E2B", "gemma-4-E2B-it.litertlm",
             "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm", "2,6",

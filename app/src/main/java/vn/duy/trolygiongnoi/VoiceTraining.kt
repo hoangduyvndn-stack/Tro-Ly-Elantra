@@ -60,6 +60,8 @@ class VoiceTrainingActivity : Activity() {
 
     private val clips = mutableListOf<FloatArray>()
     private var heardCalls: List<String> = emptyList()
+    private val texts = mutableListOf<String>()
+    private var report = ""
     private var lastMiss = ""
     private var recording = false
     private var cmdIndex = 0
@@ -110,7 +112,7 @@ class VoiceTrainingActivity : Activity() {
         level = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
         body.addView(level, lp())
         btnRecord = button("Bấm rồi đọc câu trên") { recordNext() }; body.addView(btnRecord, lp())
-        body.addView(button("Thu lại câu trước") { if (clips.isNotEmpty() && !recording) { clips.removeAt(clips.lastIndex); showPrompt() } }, lp())
+        body.addView(button("Thu lại câu trước") { if (clips.isNotEmpty() && !recording) { clips.removeAt(clips.lastIndex); if (texts.size > clips.size) texts.removeAt(texts.lastIndex); showPrompt() } }, lp())
         txtResult = muted(""); body.addView(txtResult)
 
         // 3. Câu lệnh
@@ -181,15 +183,16 @@ class VoiceTrainingActivity : Activity() {
             btnRecord.text = "Thu lại từ đầu"
             return
         }
-        txtStep.text = "Câu ${clips.size + 1}/${PROMPTS.size}. Bấm nút, chờ 1 giây rồi đọc to câu này:"
-        txtPrompt.text = "“${AppConfig.fill(PROMPTS[clips.size])}”"
+        val p = PROMPTS[clips.size]
+        txtStep.text = "Câu ${clips.size + 1}/${PROMPTS.size} (${p.hint}). Bấm nút, chờ 1 giây rồi đọc:"
+        txtPrompt.text = "“${AppConfig.fill(p.text)}”"
         btnRecord.text = "Bấm rồi đọc câu trên"
     }
 
     private fun recordNext() {
         if (recording) return
         if (!app.voice.hasModel()) { toast("Hãy tải mô hình ở Bước 1 trước"); return }
-        if (clips.size >= PROMPTS.size) { clips.clear(); showPrompt(); return }
+        if (clips.size >= PROMPTS.size) { clips.clear(); texts.clear(); showPrompt(); return }
         recording = true
         btnRecord.text = "Đang nghe… đọc câu đi anh"
         scope.launch {
@@ -199,7 +202,22 @@ class VoiceTrainingActivity : Activity() {
             when {
                 clip == null -> toast("Không thu được âm, kiểm tra quyền micro")
                 clip.size < WakeEngine.SR * 0.5 -> toast("Câu quá ngắn hoặc nhỏ quá, đọc lại to hơn chút nhé")
-                else -> clips += clip
+                else -> {
+                    val p = PROMPTS[clips.size]
+                    clips += clip
+                    // Nghe thử ngay câu vừa thu để anh biết app hiểu thế nào (đọc lại nếu nghe sai nhiều)
+                    val t = if (app.asr.isInstalled()) withContext(Dispatchers.Default) { runCatching { app.asr.transcribe(clip) }.getOrDefault("") } else ""
+                    texts += t
+                    if (t.isNotBlank()) {
+                        val found = WakeMatcher.find(t, app.voice.wakeAliases) != null
+                        txtResult.text = "Câu vừa rồi nghe thành: “$t” " + when {
+                            p.kind == Kind.NEG && found -> "⚠ bị nhầm là gọi tên (app sẽ học để tránh)"
+                            p.kind == Kind.NEG -> "✓ không nhầm là gọi"
+                            found -> "✓ nhận ra tên"
+                            else -> "✗ chưa nhận ra tên (app sẽ học cách anh đọc)"
+                        }
+                    }
+                }
             }
             showPrompt()
             if (clips.size == PROMPTS.size) analyze()
@@ -243,7 +261,7 @@ class VoiceTrainingActivity : Activity() {
                 val embs = clips.mapNotNull { app.voice.embed(it) }
                 if (embs.size < 6) return@withContext null
                 // Hiệu chỉnh bộ nghe từ khoá theo chính giọng anh
-                val wakeClips = PROMPTS.indices.filter { PROMPTS[it].contains("{ten}") }.map { clips[it] }
+                val wakeClips = PROMPTS.indices.filter { PROMPTS[it].kind != Kind.NEG }.map { clips[it] }
                 var best = 0.05f to 2.5f
                 var bestRate = -1.0
                 outer@ for (boost in listOf(1.5f, 2.0f, 2.5f)) {
@@ -255,16 +273,25 @@ class VoiceTrainingActivity : Activity() {
                     }
                 }
                 app.voice.saveTraining(embs, best.first, best.second)
-                // Học cách bộ nghe tiếng Việt viết tên "Elantra" theo giọng anh
+                // Học cách bộ nghe tiếng Việt viết tên "Elantra" theo giọng anh (có kiểm tra chéo và câu đối chứng)
                 if (app.asr.isInstalled()) {
-                    val callIdx = PROMPTS.indices.filter { PROMPTS[it].contains("{ten}") && !PROMPTS[it].contains(",") &&
-                        !PROMPTS[it].lowercase().contains("stop") && !PROMPTS[it].contains("tắt") }
-                    val texts = callIdx.map { runCatching { app.asr.transcribe(clips[it]) }.getOrDefault("") }
-                    val hits = texts.count { WakeMatcher.find(it) != null }
-                    val aliases = texts.filter { it.isNotBlank() && WakeMatcher.find(it) == null }
-                        .mapNotNull { WakeMatcher.learnAlias(it) }.toSet()
-                    heardCalls = texts
-                    app.voice.saveWakeLearning(aliases, hits.toFloat() / maxOf(1, texts.size))
+                    val tx = PROMPTS.indices.map { i -> texts.getOrNull(i)?.takeIf { it.isNotBlank() } ?: runCatching { app.asr.transcribe(clips[i]) }.getOrDefault("") }
+                    val calls = PROMPTS.indices.filter { PROMPTS[it].kind == Kind.CALL }
+                    val named = PROMPTS.indices.filter { PROMPTS[it].kind != Kind.NEG }
+                    val negs = PROMPTS.indices.filter { PROMPTS[it].kind == Kind.NEG }.map { tx[it] }
+                    fun safe(alias: String) = negs.none { WakeMatcher.find(it, setOf(alias)) != null }
+                    fun learnFrom(idx: List<Int>) = idx.filter { WakeMatcher.find(tx[it]) == null }
+                        .mapNotNull { WakeMatcher.learnAlias(tx[it]) }.filter { safe(it) }.toSet()
+                    val before = named.count { WakeMatcher.find(tx[it]) != null }
+                    // Kiểm tra chéo bỏ-một: học từ các câu còn lại, thử trên câu bỏ ra (đo đúng khả năng nhận câu mới)
+                    val loo = calls.count { i -> WakeMatcher.find(tx[i], learnFrom(calls - i)) != null }
+                    val aliases = learnFrom(calls)
+                    val after = named.count { WakeMatcher.find(tx[it], aliases) != null }
+                    val falseAlarm = negs.count { WakeMatcher.find(it, aliases) != null }
+                    heardCalls = calls.map { tx[it] }
+                    report = "Nhận ra tên: trước khi học $before/${named.size} câu, sau khi học $after/${named.size}. " +
+                        "Kiểm tra chéo (câu mới chưa học): $loo/${calls.size}. Câu thường bị nhầm là gọi: $falseAlarm/${negs.size}."
+                    app.voice.saveWakeLearning(aliases, loo.toFloat() / maxOf(1, calls.size))
                 }
                 Triple(embs.size, bestRate, best)
             }
@@ -283,7 +310,8 @@ class VoiceTrainingActivity : Activity() {
                 (if (app.asr.isInstalled()) {
                     (if (v.wakeHitRate >= 0) "Bộ nghe tiếng Việt nhận ra tên ${(v.wakeHitRate * 100).toInt()}% câu gọi mẫu" else "Bộ nghe tiếng Việt đã sẵn sàng") +
                         (if (v.wakeAliases.isNotEmpty()) ", đã học thêm ${v.wakeAliases.size} cách anh đọc tên." else ".") +
-                        (if (heardCalls.isNotEmpty()) " Nghe được: " + heardCalls.joinToString(" | ") else "")
+                        (if (report.isNotBlank()) " $report" else "") +
+                        (if (heardCalls.isNotEmpty()) " Anh gọi tên nghe thành: " + heardCalls.joinToString(" | ") else "")
                 } else "Chưa có bộ nghe tiếng Việt: tải ở Bước 1 để gọi “${AppConfig.raw("ten")} ơi” nhạy hơn.")
     }
 
@@ -384,7 +412,7 @@ class VoiceTrainingActivity : Activity() {
     private fun confirmClear() {
         AlertDialog.Builder(this).setTitle("Xoá dữ liệu giọng?")
             .setMessage("Dấu vân giọng và bảng sửa câu lệnh sẽ bị xoá. Ai nói cũng gọi được cho tới khi anh huấn luyện lại.")
-            .setPositiveButton("Xoá") { _, _ -> app.voice.clear(); app.wake.reload(); clips.clear(); showPrompt(); showProfile(); showCommands() }
+            .setPositiveButton("Xoá") { _, _ -> app.voice.clear(); app.wake.reload(); clips.clear(); texts.clear(); report = ""; showPrompt(); showProfile(); showCommands() }
             .setNegativeButton("Thôi", null).show()
     }
 
@@ -411,11 +439,29 @@ class VoiceTrainingActivity : Activity() {
     }
 
     companion object {
+        enum class Kind { CALL, CMD, STOP, NEG }
+        data class Prompt(val text: String, val hint: String, val kind: Kind)
+        /**
+         * Bài thu khoa học hơn: gọi tên nhiều kiểu (thường, nhỏ, nhanh, xa máy) để học đủ biến thể giọng,
+         * câu có lệnh, câu dừng, và câu thường dễ nhầm ("anh lên xe", "anh lên chưa") để kiểm tra không gọi nhầm.
+         */
         val PROMPTS = listOf(
-            "{ten} ơi", "Này {ten}", "{ten} ơi", "Wake up {ten}", "Hey {ten}", "{ten} ơi, đọc tin tức",
-            "Stop {ten}", "{ten} tắt",
-            "Hôm nay trời Đà Nẵng nắng đẹp quá", "Em đọc cho anh mấy tin mới nhất đi",
-            "Đường ra sân bay giờ này có kẹt không", "Mở bài nhạc nhẹ nhàng cho anh nghe",
+            Prompt("{ten} ơi", "Nói bình thường như lúc gọi", Kind.CALL),
+            Prompt("{ten}", "Chỉ gọi tên", Kind.CALL),
+            Prompt("Này {ten}", "Nói bình thường", Kind.CALL),
+            Prompt("{ten} ơi", "Nói nhỏ, như đang lái xe", Kind.CALL),
+            Prompt("{ten} ơi", "Nói nhanh, liền hơi", Kind.CALL),
+            Prompt("{ten} ơi", "Để máy xa khoảng 1 mét", Kind.CALL),
+            Prompt("Hey {ten}", "Nói bình thường", Kind.CALL),
+            Prompt("Wake up {ten}", "Nói bình thường", Kind.CALL),
+            Prompt("{ten} ơi, đọc tin tức", "Gọi rồi nói lệnh liền", Kind.CMD),
+            Prompt("{ten} ơi, hôm nay trời thế nào", "Gọi rồi hỏi liền", Kind.CMD),
+            Prompt("Stop {ten}", "Câu dừng", Kind.STOP),
+            Prompt("{ten} tắt", "Câu dừng", Kind.STOP),
+            Prompt("Anh lên xe rồi, mình đi thôi", "Câu thường (app phải KHÔNG nhầm là gọi)", Kind.NEG),
+            Prompt("Anh lên chưa em", "Câu thường dễ nhầm", Kind.NEG),
+            Prompt("Hôm nay trời Đà Nẵng nắng đẹp quá", "Câu thường", Kind.NEG),
+            Prompt("Đường ra sân bay giờ này có kẹt không", "Câu thường", Kind.NEG),
         )
     }
 }

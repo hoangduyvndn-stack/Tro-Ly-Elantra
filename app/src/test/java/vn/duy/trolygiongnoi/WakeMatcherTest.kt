@@ -10,14 +10,14 @@ import org.junit.Test
 class WakeMatcherTest {
     @Test fun wakeVariants() {
         for (t in listOf("ê lan tra ơi", "ĐI LĂNG CHA ÔNG", "LAN CHA Ở", "LÀNG TRÀ ƠI", "này elantra", "hey e lan tra",
-            "en lan trà ơi", "elantra", "e lăn tra ơi", "ê lam tra ơi")) {
+            "en lan trà ơi", "elantra", "e lăn tra ơi", "ê lam tra ơi", "anh lên cha đã có thông tin chưa", "anh lên tra ơi", "en lên cha", "landra")) {
             assertNotNull(t, WakeMatcher.find(t))
         }
     }
 
     @Test fun normalSpeechIsNotWake() {
         for (t in listOf("hôm nay trời đẹp quá anh ơi", "đọc tin tức về xe hơi", "em đang lái xe trên đường",
-            "lan ơi ra đây", "trà đá ở đâu", "lan đi chợ", "cho anh ly trà", "thị trường xe hơi tháng này")) {
+            "lan ơi ra đây", "trà đá ở đâu", "lan đi chợ", "cho anh ly trà", "thị trường xe hơi tháng này", "anh lên chưa", "anh lên chùa", "anh lên xe rồi", "lên cao", "em lên chơi")) {
             assertNull(t, WakeMatcher.find(t))
         }
     }
@@ -27,6 +27,7 @@ class WakeMatcherTest {
         assertEquals("đọc tin tức đi", h.command)
         assertFalse(h.stop)
         assertEquals("", WakeMatcher.find("này ê lan tra")!!.command)
+        assertEquals("đã có thông tin chưa", WakeMatcher.find("anh lên cha đã có thông tin chưa")!!.command)
     }
 
     @Test fun stopPhrases() {
@@ -82,5 +83,42 @@ class NewsIntentTest {
             assertFalse(t, newsish(t))
         for (t in listOf("đọc tin tức", "đọc báo xe hơi", "tin về GTA", "chủ đề xe hơi"))
             assertTrue(t, newsish(t))
+    }
+}
+
+class RoutingTest {
+    @Test fun routes() {
+        val a = Assistant.routeName("ý của tôi hỏi là đi từ đà nẵng đến huế thì mất tầm bao nhiêu km")
+        assertEquals("llm", a)
+        assertEquals("speed", Assistant.routeName("xe đang chạy bao nhiêu km một giờ"))
+        assertEquals("where", Assistant.routeName("anh đang ở đâu"))
+        assertEquals("llm", Assistant.routeName("áp suất lốp của xe tôi thì đạt bao nhiêu là đủ"))
+        assertEquals("llm", Assistant.routeName("nhiệt độ động cơ bao nhiêu là bình thường"))
+        assertEquals("weather", Assistant.routeName("hôm nay trời có mưa không"))
+        assertEquals("traffic", Assistant.routeName("hãy xem tình trạng giao thông tại trung tâm thành phố đà nẵng"))
+        assertEquals("llm", Assistant.routeName("khi nào thì nên thay dầu xe"))
+        assertEquals("instruction", Assistant.routeName("khi đọc báo đừng đọc tên người viết"))
+        assertEquals("llm", Assistant.routeName("cho anh hỏi nhạc sĩ trịnh công sơn là ai"))
+        assertEquals("music", Assistant.routeName("mở nhạc cho anh nghe"))
+        assertEquals("open_app", Assistant.routeName("mở youtube"))
+        assertEquals("headlines", Assistant.routeName("đọc tin tức"))
+        assertEquals("topic", Assistant.routeName("đọc tin về xe hơi"))
+        assertEquals("stop", Assistant.routeName("hãy dừng lại"))
+        assertEquals("navigate", Assistant.routeName("chỉ đường tới sân bay"))
+        assertEquals("llm", Assistant.routeName("đường từ đà nẵng đi huế bao xa"))
+    }
+}
+
+class NewsRouteTest {
+    @Test fun routes() {
+        assertEquals("refresh", Assistant.routeName("cập nhật lại tin tức"))
+        assertEquals("refresh", Assistant.routeName("làm mới tin đi em"))
+        assertEquals("more", Assistant.routeName("hãy tìm tin tức khác", newsMode = true))
+        assertEquals("more", Assistant.routeName("đọc 5 tin khác"))
+        assertEquals("more", Assistant.routeName("còn tin nào nữa không"))
+        assertEquals("topic", Assistant.routeName("đọc tin tức về công nghệ"))
+        assertEquals("topic", Assistant.routeName("tìm tin khác về xe hơi"))
+        assertEquals("number", Assistant.routeName("đọc tin số 2", newsMode = true))
+        assertEquals("next", Assistant.routeName("tin tiếp theo", newsMode = true))
     }
 }

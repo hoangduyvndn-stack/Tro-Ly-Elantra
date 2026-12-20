@@ -109,39 +109,31 @@ class Assistant(
         cancel()
         val q = utterance.trim().lowercase()
         val n = fold(q)
-        // Bản dùng riêng để nhận lệnh tin tức: bỏ các cụm dễ nhầm như bao nhiêu, bao giờ, thông tin, tin nhắn, bài hát...
         val nn = newsNeutral(n)
         val num = articleNumber(q)
-        val newsish = Regex("\\b(tin|bai|bao|chu de|tieu de)\\b").containsMatchIn(nn)
-
-        val remember = REMEMBER.find(q)
-        val forget = FORGET.find(n)
-        when {
-            isStop(utterance) -> { newsMode = false; return } // đã dừng đọc ở cancel()
-            remember != null && remember.groupValues.last().length > 4 -> rememberFact(remember.groupValues.last())
-            forget != null && forget.groupValues[1].length > 2 -> forgetFact(forget.groupValues[1])
-            isInstruction(n) -> rememberInstruction(utterance)
-            Regex("(em|ban|elantra)?.*(nho|biet) (gi|nhung gi|duoc gi) ve (anh|toi|minh)").containsMatchIn(n) -> recallFacts()
-            Regex("(mo|phat|bat|nghe|cho).*(nhac|bai hat)").containsMatchIn(n) -> reply(AppConfig.text("nhac_chua_co"))
-            NAVIGATE.containsMatchIn(n) -> navigate(utterance)
-            WHERE.containsMatchIn(n) -> whereAmI(speed = false)
-            SPEED.containsMatchIn(n) -> whereAmI(speed = true)
-            LIST_APPS.containsMatchIn(n) -> listApps()
-            OPEN_APP.find(q) != null && !newsish -> openApp(OPEN_APP.find(q)!!.groupValues.last())
-            AppConfig.bool("tra_cuu_mang") && WEATHER.containsMatchIn(n) -> { newsMode = false; webAnswer(utterance, Web.WEATHER) }
-            AppConfig.bool("tra_cuu_mang") && TRAFFIC.containsMatchIn(n) -> { newsMode = false; webAnswer(utterance, Web.TRAFFIC) }
-            n.contains("cap nhat tin") || n.contains("lam moi tin") || n.contains("tai lai tin") -> refreshNews()
-            n.contains("tom tat") && num != null -> summarize(num - 1)
-            n.contains("tin tiep") || n.contains("bai tiep") || n.contains("tin sau") || n.contains("bai sau") ->
-                readFromList(lastArticle + 1)
-            num != null && (newsish || (newsMode && n.split(' ').size <= 5)) -> readFromList(num - 1)
-            (Regex("(doi|chuyen|sang) .*(chu de|tin|bai|ve)|(tin|bai)( [a-z]+){0,4} (ve|lien quan)|chu de").containsMatchIn(nn) ||
-                TOPICS.any { it.first.containsMatchIn(nn) }) && newsish ->
-                if (newsMode && SINGLE_PICK.containsMatchIn(n)) pickArticle(utterance) else topicNews(utterance)
-            Regex("(doc|nghe|co|xem|ban|ke).*(tin tuc|tin moi|ban tin|tieu de|thoi su|bao)").containsMatchIn(nn) ||
-                n == "tin tuc" -> readHeadlines()
-            newsMode && newsish -> pickArticle(utterance)
-            AppConfig.bool("tra_cuu_mang") && LIVE.containsMatchIn(n) -> { newsMode = false; webAnswer(utterance, Web.LIVE) }
+        when (routeName(utterance, newsMode, AppConfig.bool("tra_cuu_mang"))) {
+            "stop" -> newsMode = false // đã dừng đọc ở cancel()
+            "remember" -> rememberFact(REMEMBER.find(q)!!.groupValues.last())
+            "forget" -> forgetFact(FORGET.find(n)!!.groupValues[1])
+            "instruction" -> rememberInstruction(utterance)
+            "recall" -> recallFacts()
+            "music" -> reply(AppConfig.text("nhac_chua_co"))
+            "navigate" -> navigate(utterance)
+            "where" -> whereAmI(speed = false)
+            "speed" -> whereAmI(speed = true)
+            "list_apps" -> listApps()
+            "open_app" -> openApp(OPEN_APP.find(q)!!.groupValues.last())
+            "weather" -> { newsMode = false; webAnswer(utterance, Web.WEATHER) }
+            "traffic" -> { newsMode = false; webAnswer(utterance, Web.TRAFFIC) }
+            "refresh" -> refreshNews()
+            "more" -> moreNews()
+            "summarize" -> summarize(num!! - 1)
+            "next" -> readFromList(lastArticle + 1)
+            "number" -> readFromList(num!! - 1)
+            "pick" -> pickArticle(utterance)
+            "topic" -> topicNews(utterance)
+            "headlines" -> readHeadlines()
+            "live" -> { newsMode = false; webAnswer(utterance, Web.LIVE) }
             else -> {
                 newsMode = false
                 askLlm(utterance, withNews = Regex("\\b(tin|bao|thoi su)\\b").containsMatchIn(nn))
@@ -186,7 +178,7 @@ class Assistant(
             Web.TRAFFIC -> AppConfig.fill("Dạ, {xung} xem tình hình giao thông liền.")
             Web.LIVE -> AppConfig.fill("Dạ, để {xung} tra trên mạng.")
         }
-        askLlm(utterance, withNews = false, intro = intro, fetch = {
+        askLlm(utterance, withNews = false, fresh = true, intro = intro, fetch = {
             val (place, query) = extractQuery(utterance)
             when (kind) {
                 Web.WEATHER -> tools.weather(place)
@@ -264,7 +256,7 @@ class Assistant(
     private var newsMode = false
 
     private val fastReady get() = app.fast.state.value is LlmManager.State.Ready
-    private fun headlineCount() = AppConfig.int("so_tieu_de", 10).coerceIn(1, 30)
+    private fun headlineCount() = AppConfig.int("so_tieu_de", 5).coerceIn(1, 30)
     private fun pool() = app.news.articles.take(POOL)
 
     private fun noNewsReply(): Boolean {
@@ -283,58 +275,96 @@ class Assistant(
         return listOf(cfg, facts).filter { it.isNotBlank() }.joinToString("\n").ifBlank { "(chưa rõ, chọn tin quan trọng và đa dạng)" }
     }
 
-    /** "Hãy đọc tin tức": E2B chọn các tiêu đề hợp sở thích nhất từ mọi trang. */
-    private fun readHeadlines() {
+    /** Tin đã đọc cho anh trong lượt này (để "tìm tin khác" không lặp lại). */
+    private val shown = mutableSetOf<String>()
+    /** Chủ đề đang nghe (null = tin chung) và toàn bộ tin hợp chủ đề đó, đã lọc. */
+    private var topicLabel: String? = null
+    private var topicPool: List<Article> = emptyList()
+
+    private fun unseen(list: List<Article>) = list.filter { it.link !in shown }
+
+    /** "Hãy đọc tin tức": 5 tin mới, xáo ngẫu nhiên, ưu tiên hợp gu (E2B chọn), không lặp tin đã đọc. */
+    private fun readHeadlines(more: Boolean = false) {
         if (noNewsReply()) return
+        topicLabel = null
         val count = headlineCount()
-        val pool = pool()
+        var fresh = unseen(pool())
+        if (fresh.size < count) { shown.clear(); fresh = pool() } // đã nghe hết: quay vòng lại
+        // Lấy ngẫu nhiên trong các tin mới nhất để mỗi lần nghe một khác
+        val candidates = fresh.take(maxOf(count * 4, 20)).shuffled()
+        val intro = if (more) AppConfig.fill("Dạ, thêm ${minOf(count, candidates.size)} tin khác nè {goi}.")
+            else AppConfig.text("tin_mo_dau", "n" to minOf(count, candidates.size))
         if (!fastReady || !AppConfig.bool("chon_tin_theo_so_thich")) {
-            speakList(pool.take(count), AppConfig.text("tin_mo_dau", "n" to minOf(count, pool.size)))
+            speakList(candidates.take(count), intro, header = "Tin mới")
             return
         }
         speaker.begin(streaming = true)
-        speaker.append(AppConfig.fill("Dạ, {xung} lọc tin cho {goi} liền."))
         onText("…")
         job = scope.launch {
             val picked = runCatching {
-                val prompt = "Sở thích của chủ nhà:\n${interests()}\n\nDanh sách tin mới:\n${numbered(pool)}\n\n" +
-                    "Chọn đúng $count tin phù hợp nhất với sở thích trên, ưu tiên tin mới và quan trọng, tránh trùng nội dung. " +
-                    "Chỉ trả về các số thứ tự, cách nhau bằng dấu phẩy, xếp từ phù hợp nhất."
-                parseNumbers(app.fast.oneShot(FAST_SYSTEM, prompt, maxTokens = 80), pool.size)
+                val prompt = "Sở thích của chủ nhà:\n${interests()}\n\nDanh sách tin:\n${numbered(candidates)}\n\n" +
+                    "Chọn đúng $count tin hay và hợp sở thích nhất, đa dạng chủ đề và nguồn, tránh trùng nội dung. " +
+                    "Chỉ trả về các số thứ tự, cách nhau bằng dấu phẩy."
+                parseNumbers(app.fast.oneShot(FAST_SYSTEM, prompt, maxTokens = 60), candidates.size)
             }.getOrDefault(emptyList())
-            val chosen = (picked.map { pool[it - 1] } + pool).distinct().take(count)
-            speakListSuspend(chosen, AppConfig.text("tin_mo_dau", "n" to chosen.size))
+            val chosen = (picked.map { candidates[it - 1] } + candidates).distinct().take(count)
+            speakListSuspend(chosen, intro, header = "Tin mới")
         }
     }
 
-    /** "Đổi sang các bài về thị trường xe hơi" */
-    private fun topicNews(utterance: String) {
+    /** "Tìm tin khác": thêm 5 tin chưa nghe, cùng chủ đề nếu đang nghe theo chủ đề. */
+    private fun moreNews() {
         if (noNewsReply()) return
-        val pool = pool()
-        val byWords = topicMatches(utterance, pool)
-        if (!fastReady) {
-            if (byWords.isEmpty()) reply(AppConfig.fill("Dạ, hiện {xung} chưa thấy tin nào về chủ đề đó ạ."))
-            else speakList(byWords.take(headlineCount()), AppConfig.fill("Dạ, có ${minOf(byWords.size, headlineCount())} tin về chủ đề đó."))
+        val label = topicLabel
+        if (label == null) { readHeadlines(more = true); return }
+        val next = unseen(topicPool).take(headlineCount())
+        if (next.isEmpty()) {
+            reply(AppConfig.fill("Dạ, tin về $label {xung} đọc hết rồi ạ. {goi} muốn nghe tin chung, hay nói cập nhật tin để {xung} lấy tin mới?"))
             return
         }
+        speakList(next, AppConfig.fill("Dạ, thêm ${next.size} tin $label nữa nè."), header = "Tin $label (còn ${unseen(topicPool).size - next.size} tin chưa đọc)")
+    }
+
+    /** "Đọc tin về công nghệ": AI lọc toàn bộ tin đã cào để tìm đúng chủ đề, hiện danh sách lên màn hình rồi đọc 5 tin đầu. */
+    private fun topicNews(utterance: String) {
+        if (noNewsReply()) return
+        val all = app.news.articles
+        val label = topicName(utterance)
+        val byWords = topicMatches(utterance, all)
         speaker.begin(streaming = true)
-        speaker.append(AppConfig.fill("Dạ, để {xung} tìm."))
-        onText("…")
+        speaker.append(AppConfig.fill("Dạ, để {xung} lọc tin $label."))
+        onText("Đang lọc tin $label trong ${all.size} tin…")
         job = scope.launch {
-            val picked = runCatching {
-                val prompt = "Danh sách tin:\n${numbered(pool)}\n\nChủ nhà nói: \"$utterance\"\n" +
-                    "Chọn tối đa ${headlineCount()} tin đúng chủ đề chủ nhà muốn. Chỉ trả về các số thứ tự cách nhau bằng dấu phẩy. Nếu không có tin nào phù hợp thì trả về 0."
-                parseNumbers(app.fast.oneShot(FAST_SYSTEM, prompt, maxTokens = 80), pool.size)
+            val byAi = if (!fastReady) emptyList() else runCatching {
+                // Chia nhỏ để mô hình đọc kỹ từng tin, không bỏ sót
+                all.chunked(20).flatMap { chunk ->
+                    val prompt = "Chủ nhà muốn: \"$utterance\"\nDanh sách tin:\n${numbered(chunk)}\n\n" +
+                        "Liệt kê TẤT CẢ số thứ tự các tin đúng chủ đề chủ nhà muốn (đúng nội dung, không chỉ trùng chữ). " +
+                        "Chỉ trả về các số cách nhau bằng dấu phẩy. Không có tin nào thì trả về 0."
+                    parseNumbers(app.fast.oneShot(FAST_SYSTEM, prompt, maxTokens = 80), chunk.size).map { chunk[it - 1] }
+                }
             }.getOrDefault(emptyList())
-            // Gộp với kết quả dò theo từ khoá (phòng khi E2B chọn sót hoặc trả lời sai định dạng)
-            val chosen = (picked.map { pool[it - 1] } + byWords).distinct().take(headlineCount())
-            if (chosen.isEmpty()) {
-                speaker.append(AppConfig.fill("Dạ, hiện {xung} chưa thấy tin nào về chủ đề đó. {goi} muốn nghe các tin mới nhất không ạ?"))
+            val matched = (byAi + byWords).distinct()
+            if (matched.isEmpty()) {
+                speaker.append(AppConfig.fill("Dạ, hiện chưa có tin nào về $label. {goi} nói cập nhật tin để {xung} lấy thêm nha."))
+                onText(AppConfig.fill("Chưa có tin nào về $label."))
                 speaker.endStream()
                 return@launch
             }
-            speakListSuspend(chosen, AppConfig.fill("Dạ, có ${chosen.size} tin hợp ý {goi} đây."))
+            topicLabel = label
+            topicPool = matched
+            val first = unseen(matched).ifEmpty { matched }.take(headlineCount())
+            speakListSuspend(first, AppConfig.fill("Dạ, có ${matched.size} tin $label, {xung} đọc ${first.size} tin trước nha."),
+                header = "Tin $label: ${matched.size} tin phù hợp")
         }
+    }
+
+    /** Tên chủ đề ngắn để nói và hiện lên màn hình ("công nghệ", "xe hơi", "GTA"...). */
+    private fun topicName(utterance: String): String {
+        val q = utterance.trim().trimEnd('.', '?', '!')
+        val m = Regex("(?i)(?:chủ đề|về|liên quan(?: đến| tới)?|tin)\\s+(.+)$").find(q)?.groupValues?.get(1)?.trim().orEmpty()
+        val cleaned = m.replace(Regex("(?i)^(chủ đề|về|tức|mới nhất|mới)\\s+"), "").replace(Regex("(?i)\\s+(đi|nha|nhé|giúp anh|cho anh)$"), "").trim()
+        return if (cleaned.isBlank()) "theo chủ đề" else "về $cleaned"
     }
 
     /** Dò tin theo chủ đề bằng từ khoá (không cần AI): từ anh nói + từ đồng nghĩa + báo chuyên về chủ đề đó. */
@@ -383,31 +413,35 @@ class Assistant(
         }
     }
 
-    private fun speakList(list: List<Article>, intro: String) {
+    private fun speakList(list: List<Article>, intro: String, header: String = "Tin") {
         speaker.begin(streaming = true)
         onText("…")
-        job = scope.launch { speakListSuspend(list, intro) }
+        job = scope.launch { speakListSuspend(list, intro, header) }
     }
 
-    private suspend fun speakListSuspend(list: List<Article>, intro: String) {
+    private suspend fun speakListSuspend(list: List<Article>, intro: String, header: String = "Tin") {
         shorten(list)
         currentList = list
-        speakListNow(list, intro)
+        list.forEach { shown += it.link }
+        speakListNow(list, intro, header)
     }
 
-    private fun speakListNow(list: List<Article>, intro: String) {
+    private fun speakListNow(list: List<Article>, intro: String, header: String) {
         lastArticle = -1
         newsMode = true
         val withSource = AppConfig.bool("doc_ten_bao")
-        val sb = StringBuilder(intro).append(' ')
+        val spoken = StringBuilder(intro).append(' ')
+        val screen = StringBuilder(header).append('\n')
         list.forEachIndexed { i, a ->
-            val title = shortTitles[a.link] ?: a.title
-            sb.append("Tin số ${i + 1}").append(if (withSource) ", ${a.source}: " else ": ")
-                .append(title.trimEnd('.')).append(". ")
+            val title = (shortTitles[a.link] ?: a.title).trimEnd('.')
+            spoken.append("Tin số ${i + 1}").append(if (withSource) ", ${a.source}: " else ": ").append(title).append(". ")
+            screen.append("\n${i + 1}. ").append(title).append("  (${a.source})")
         }
-        sb.append(AppConfig.text("tin_ket"))
-        onText(sb.toString())
-        speaker.append(sb.toString())
+        val end = AppConfig.text("tin_ket")
+        spoken.append(end)
+        screen.append("\n\nNói “tin số mấy” để nghe kỹ, hoặc “tìm tin khác”.")
+        onText(screen.toString())
+        speaker.append(spoken.toString())
         speaker.endStream()
     }
 
@@ -444,6 +478,7 @@ class Assistant(
 
     private fun refreshNews() {
         reply(AppConfig.text("dang_tai_tin"))
+        shown.clear(); topicLabel = null; topicPool = emptyList()
         job = scope.launch {
             app.news.refresh()
             val st = app.news.status.value
@@ -490,7 +525,7 @@ class Assistant(
             var spoken = 0
             try {
                 if (fetch != null) {
-                    val data = runCatching { fetch() }.getOrDefault("").trim()
+                    val data = runCatching { fetch() }.getOrDefault("").trim().take(MAX_WEB_CHARS)
                     prompt = if (data.isBlank())
                         "(Lúc này không tra được trên mạng. Hãy trả lời ngay bằng hiểu biết sẵn có của bạn, ngắn gọn, đúng trọng tâm. " +
                             "Chỉ khi thông tin có thể đã thay đổi theo ngày (giá cả, thời tiết, tin tức) thì nói thêm đúng một câu ngắn là chưa kiểm tra được trên mạng.)\n$prompt"
@@ -498,7 +533,7 @@ class Assistant(
                         "Dựa vào thông tin trên để trả lời. Nói rõ là theo thông tin lúc mấy giờ, từ nguồn nào. " +
                         "Ưu tiên thông tin vừa tra; nếu chưa đủ thì bổ sung bằng hiểu biết của bạn. Trả lời gọn, vào thẳng ý chính.\n$prompt"
                 }
-                model.ask(prompt, fresh).collect { delta ->
+                suspend fun run(p: String, f: Boolean) = model.ask(p, f).collect { delta ->
                     full.append(delta)
                     val clean = sanitize(full.toString())
                     onText(clean)
@@ -508,6 +543,12 @@ class Assistant(
                         speaker.append(clean.substring(spoken, cut))
                         spoken = cut
                     }
+                }
+                runCatching { run(prompt, fresh) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                // Trả lời rỗng (thường do hội thoại/dữ liệu quá dài): thử lại một lần với hội thoại mới, câu hỏi gọn
+                if (sanitize(full.toString()).isBlank()) {
+                    full.clear()
+                    run(AppConfig.contextLine() + "\n" + question + "\n(Trả lời ngắn gọn bằng hiểu biết của bạn.)", true)
                 }
                 val clean = sanitize(full.toString())
                 if (clean.length > spoken) speaker.append(clean.substring(spoken))
@@ -561,11 +602,13 @@ class Assistant(
 
     companion object {
         private const val POOL = 40
-        private val WHERE = Regex("(anh|toi|minh|xe|chung ta) (dang )?o (dau|khu vuc nao|cho nao)|vi tri (hien tai|cua anh|bay gio)|day la (dau|cho nao)")
-        private val SPEED = Regex("(toc do|chay (bao nhieu|nhanh)|bao nhieu (km|ki lo met)|dang chay may)")
-        private val LIST_APPS = Regex("(danh sach|nhung|co cac|co nhung) (ung dung|app)")
-        internal val OPEN_APP = Regex("^(?:hãy |em )?(?:mở|bật|chạy|khởi động|vào)\\s+(?:ứng dụng |app )?(.{2,40})$")
-        internal val WEATHER = Regex("thoi tiet|troi (co )?mua|co mua (khong|ko)|mua khong|nhiet do|bao nhieu do|du bao|nang nong|troi (nang|lanh|nong)")
+        private const val MAX_WEB_CHARS = 3500
+        private val WHERE = Regex("^(?:.*\\b)?(anh|toi|minh|xe|chung ta) (dang )?o (dau|khu vuc nao|cho nao)( (vay|the|roi|day|em|a))*$|vi tri (hien tai|cua anh|cua xe|bay gio)|^(day|cho nay) la (dau|cho nao)")
+        // Chỉ tốc độ xe lúc này (không bắt nhầm "từ Đà Nẵng đến Huế bao nhiêu km")
+        private val SPEED = Regex("(xe|minh|anh|toi|em|chung ta) (dang )?chay (bao nhieu|nhanh khong|nhanh qua|may)|toc do (hien tai|bay gio|cua xe|xe dang|luc nay)|dang chay (bao nhieu|may)")
+        private val LIST_APPS = Regex("danh sach (cac )?(ung dung|app)|(may|dien thoai)( anh| em)? (co|cai|da cai) (nhung|cac|gi|bao nhieu) (ung dung|app)|(ung dung|app) (nao )?(trong may|da cai|tren may|tren dien thoai)")
+        internal val OPEN_APP = Regex("^(?:hãy |em |giúp anh |mở giúp anh )?(?:mở|bật|khởi động)\\s+(?:ứng dụng |app )?(.{2,30})$")
+        internal val WEATHER = Regex("thoi tiet|troi (co |dang |se )?(mua|nang|lanh|nong|am|dep|ret)|co mua (khong|ko)|\\bmua khong\\b|du bao (thoi tiet|mua|bao)|nhiet do (ngoai troi|hom nay|ngay mai|bay gio|hien tai|o |tai )|(hom nay|ngay mai|bay gio|ngoai troi)\\b.*\\bbao nhieu do\\b")
         internal val TRAFFIC = Regex("giao thong|ket xe|ket duong|tac duong|un tac|tac nghen|tai nan|ngap (nuoc|duong)|duong .*(the nao|ra sao|thong thoang|dong khong|co ket)|cao toc .*(the nao|ra sao)")
         internal val LIVE = Regex("gia (xang|dau|vang|usd|do la|bac|bitcoin|ca phe|tieu)|ty gia|ket qua (tran|xo so|bong da)|lich thi dau|ai thang|ti so|ty so|(hom nay|bay gio|hien nay|luc nay).*(gia|bao nhieu|ket qua|dien ra|xay ra|mo cua|dong cua)|tra (cuu|tren mang|google)|tim (tren mang|giup)")
         private val NAVIGATE = Regex("chi duong|dan duong|mo ban do|mo google map|dan duong")
@@ -587,9 +630,59 @@ class Assistant(
         private val NOT_NEWS = Regex("\\bbao (nhieu|gio|lau|xa|ve|hiem|duong|tri|dam|cao|nang|tuoi)\\b|\\bthong tin\\b|\\btin (nhan|tuong|cay|hoc)\\b|\\bniem tin\\b|\\bbai (hat|tap|do|giang)\\b|\\bbao (cao|thuc)\\b")
         internal fun newsNeutral(n: String) = n.replace(NOT_NEWS, " _ ").replace(Regex("\\s+"), " ").trim()
 
+        private val REFRESH = Regex("(cap nhat|lam moi|tai lai|lay lai|tai them|lay them|load lai)( lai)?( giup anh| cho anh)?( cac| nhung)? (tin|bao)")
+        private val MORE = Regex("(tin|bai)( tuc)? khac|tim (them|tin khac|bai khac)|doi (tin|bai)|con (tin|bai) (nao|gi)|(them|nua) (vai |may |5 |nam )?(tin|bai)|(tin|bai) (nua|tiep theo khac)|(5|nam|vai|may) (tin|bai) (khac|nua|tiep)")
+        private val MUSIC = Regex("\\b(mo|phat|bat|cho anh nghe|cho nghe|nghe) (nhac|bai hat|ca khuc|playlist)\\b")
+        /** Câu có hai địa điểm "từ … đến …": là hỏi quãng đường/đường đi, không phải hỏi vị trí hay tốc độ hiện tại. */
+        private val ROUTE = Regex("\\btu\\s+.+\\s+(den|toi|ra|vao|ve)\\s+")
+        private val ROUTE_QUESTION = Regex("\\b(bao nhieu|bao xa|bao lau|mat may|may tieng|may km|the nao|nhu the nao|nen di)\\b")
+        private val QUESTION = Regex("\\b(bao nhieu|bao gio|bao lau|bao xa|the nao|ra sao|tai sao|vi sao|sao lai|la gi|cai gi|o dau|khi nao|luc nao|co phai|duoc khong|khong a|chua a|nhu nao|lam sao|lam the nao|nen khong|hay khong)\\b|\\?$")
+        internal fun isQuestion(n: String) = QUESTION.containsMatchIn(n)
+
+        /**
+         * Phân loại câu nói thành một việc cụ thể. Luật chỉ bắt các lệnh rõ ràng; câu hỏi thường ("bao nhiêu",
+         * "từ … đến …", "là gì"...) đều chuyển cho AI ("llm").
+         */
+        fun routeName(utterance: String, newsMode: Boolean = false, webOn: Boolean = true): String {
+            val q = utterance.trim().lowercase()
+            val n = fold(q)
+            val nn = newsNeutral(n)
+            val num = articleNumber(q)
+            val newsish = Regex("\\b(tin|bai|bao|chu de|tieu de)\\b").containsMatchIn(nn)
+            val remember = REMEMBER.find(q)
+            val forget = FORGET.find(n)
+            return when {
+                isStop(utterance) -> "stop"
+                remember != null && remember.groupValues.last().length > 4 -> "remember"
+                forget != null && forget.groupValues[1].length > 2 && !isQuestion(n) -> "forget"
+                isInstruction(n) -> "instruction"
+                Regex("(em|ban|elantra)?.*(nho|biet) (gi|nhung gi|duoc gi) ve (anh|toi|minh)").containsMatchIn(n) -> "recall"
+                MUSIC.containsMatchIn(n) && !isQuestion(n) -> "music"
+                NAVIGATE.containsMatchIn(n) && !ROUTE_QUESTION.containsMatchIn(n) -> "navigate"
+                WHERE.containsMatchIn(n) && !ROUTE.containsMatchIn(n) -> "where"
+                SPEED.containsMatchIn(n) && !ROUTE.containsMatchIn(n) -> "speed"
+                LIST_APPS.containsMatchIn(n) -> "list_apps"
+                OPEN_APP.find(q) != null && !newsish && !isQuestion(n) -> "open_app"
+                webOn && WEATHER.containsMatchIn(n) -> "weather"
+                webOn && TRAFFIC.containsMatchIn(n) && !ROUTE_QUESTION.containsMatchIn(n.replace(Regex("the nao|ra sao|nhu the nao"), "")) -> "traffic"
+                REFRESH.containsMatchIn(nn) -> "refresh"
+                MORE.containsMatchIn(nn) && !TOPICS.any { it.first.containsMatchIn(nn) } && !Regex("\\b(ve|chu de)\\b").containsMatchIn(nn) -> "more"
+                n.contains("tom tat") && num != null -> "summarize"
+                (n.contains("tin tiep") || n.contains("bai tiep") || n.contains("tin sau") || n.contains("bai sau")) -> "next"
+                num != null && (newsish || (newsMode && n.split(' ').size <= 5)) -> "number"
+                (Regex("(doi|chuyen|sang) .*(chu de|tin|bai|ve)|(tin|bai)( [a-z]+){0,4} (ve|lien quan)|chu de").containsMatchIn(nn) ||
+                    TOPICS.any { it.first.containsMatchIn(nn) }) && newsish ->
+                    if (newsMode && SINGLE_PICK.containsMatchIn(n)) "pick" else "topic"
+                Regex("(doc|nghe|co|xem|ban|ke).*(tin tuc|tin moi|ban tin|tieu de|thoi su|bao)").containsMatchIn(nn) || n == "tin tuc" -> "headlines"
+                newsMode && newsish -> "pick"
+                webOn && LIVE.containsMatchIn(n) -> "live"
+                else -> "llm"
+            }
+        }
+
         /** Lời dặn lâu dài: "từ nay…", "khi đọc báo đừng…", "lần sau nhớ…", "anh không thích…". */
         internal fun isInstruction(n: String): Boolean {
-            if (n.split(' ').size < 4) return false
+            if (n.split(' ').size < 4 || isQuestion(n)) return false
             return Regex("^(tu nay|tu gio|tu bay gio|lan sau|sau nay|ve sau|moi lan|moi khi)\\b").containsMatchIn(n) ||
                 Regex("^(khi|luc|neu)\\s+.+\\s+(thi\\s+)?(hay|dung|nho|nen|phai|khong duoc|dung co|dung bao gio)\\s+").containsMatchIn(n) ||
                 Regex("^(anh|toi|minh)\\s+(khong thich|ghet|khong muon)\\b").containsMatchIn(n) ||

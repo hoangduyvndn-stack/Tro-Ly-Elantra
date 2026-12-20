@@ -435,8 +435,14 @@ class MainActivity : Activity(), Speaker.Listener {
             setListening(false)
             btnMic.scaleX = 1f; btnMic.scaleY = 1f
             val raw = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-            val text = app.voice.correct(raw)
+            var text = app.voice.correct(raw)
             txtHint.text = AppConfig.text("ui_goi_y")
+            // Câu bắt đầu bằng tên (Google hay viết "Elantra" thành "anh lên cha"...): bỏ tên, giữ phần lệnh
+            WakeMatcher.find(text, app.voice.wakeAliases)?.takeIf { it.start <= 1 }?.let { h ->
+                if (h.stop) { stopSession(); return }
+                text = Assistant.capitalizeFirst(h.command)
+                if (text.isBlank()) { btnMic.postDelayed({ startListening() }, 200); return }
+            }
             if (text.isBlank()) return
             if (Assistant.isStop(text)) { stopSession(); return }
             userLine = text
