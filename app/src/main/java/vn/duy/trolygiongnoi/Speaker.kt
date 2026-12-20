@@ -72,7 +72,7 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
 
     private fun onReady() {
         val t = tts ?: return
-        t.setAudioAttributes(attrs)
+        t.setAudioAttributes(if (mediaOwner) mediaAttrs else attrs)
         val res = t.setLanguage(VI)
         if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
             initError = "Chưa có giọng tiếng Việt. Vào Trang truy cập → Tải giọng tiếng Việt offline."
@@ -221,8 +221,57 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
         .build()
     private var focus: android.media.AudioFocusRequest? = null
 
+    private val mediaAttrs = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+
+    /**
+     * true khi Elantra đang phát như một app nghe trên Android Auto: giữ hẳn quyền phát âm thanh (nhạc khác tạm dừng hẳn,
+     * không tự phát lại giữa các bài), để màn hình xe không nhảy qua lại giữa Elantra và YouTube Music.
+     */
+    @Volatile var mediaOwner = false
+        private set
+    private var mediaFocus: android.media.AudioFocusRequest? = null
+    private var pausedByFocus = false
+
+    fun takeMedia() {
+        if (!mediaOwner) { mediaOwner = true; tts?.setAudioAttributes(mediaAttrs) }
+        if (mediaFocus != null) return
+        abandonFocus()
+        val req = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(mediaAttrs)
+            .setWillPauseWhenDucked(true)
+            .setOnAudioFocusChangeListener({ change -> onMediaFocus(change) }, main)
+            .build()
+        runCatching { audioManager.requestAudioFocus(req) }
+        mediaFocus = req
+    }
+
+    fun releaseMedia() {
+        mediaFocus?.let { runCatching { audioManager.abandonAudioFocusRequest(it) } }
+        mediaFocus = null
+        pausedByFocus = false
+        if (mediaOwner) { mediaOwner = false; tts?.setAudioAttributes(attrs) }
+    }
+
+    private fun onMediaFocus(change: Int) {
+        when (change) {
+            android.media.AudioManager.AUDIOFOCUS_LOSS -> {
+                // App khác (YouTube Music...) phát: Elantra tạm dừng và nhường hẳn
+                mediaFocus = null
+                pause()
+                releaseMedia()
+            }
+            android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if (state == State.PLAYING) { pausedByFocus = true; pause() }
+            android.media.AudioManager.AUDIOFOCUS_GAIN -> if (pausedByFocus) { pausedByFocus = false; resume() }
+        }
+    }
+
     /** [exclusive] = true khi đang nghe micro (tạm dừng nhạc), false khi đang nói (chỉ vặn nhỏ nhạc). */
     fun requestFocus(exclusive: Boolean = false) {
+        if (mediaOwner) return // đã giữ quyền phát (Android Auto)
         if (!AppConfig.bool("nhac_nho_khi_noi") && !exclusive) return
         abandonFocus()
         val req = android.media.AudioFocusRequest.Builder(
@@ -240,7 +289,9 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
 
     private fun setState(s: State) {
         if (state == s) return
-        if (s == State.PLAYING) requestFocus() else abandonFocus()
+        if (mediaOwner) {
+            if (s == State.PLAYING) takeMedia()
+        } else if (s == State.PLAYING) requestFocus() else abandonFocus()
         state = s
         listener?.onStateChanged(s)
         observers.forEach { it.onStateChanged(s) }

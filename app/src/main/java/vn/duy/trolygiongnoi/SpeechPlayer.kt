@@ -126,7 +126,8 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
     }
 
     override fun handleStop(): ListenableFuture<*> {
-        if (speaker.session == mySession) speaker.cancel()
+        if (speaker.session == mySession || chat) speaker.cancel()
+        speaker.releaseMedia()
         playWhenReady = false
         playbackState = Player.STATE_IDLE
         return done()
@@ -134,12 +135,14 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
 
     override fun handleRelease(): ListenableFuture<*> {
         speaker.observers -= this
+        speaker.releaseMedia()
         if (speaker.session == mySession) speaker.cancel()
         return done()
     }
 
     /** Chuyển sang chế độ trò chuyện (nút Micro), giữ lại danh sách tin để quay về. */
     fun beginChat(item: MediaItem, status: String) {
+        speaker.takeMedia()
         if (!chat) beforeChat = if (items.isNotEmpty()) items to index else null
         chat = true
         mySession = -1
@@ -157,6 +160,7 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
         val item = items.getOrNull(index) ?: return
         liveLine = null
         playbackState = Player.STATE_READY
+        speaker.takeMedia() // giữ quyền phát suốt danh sách, nhạc khác không chen vào giữa các bài
         mySession = speaker.session + 1 // say() → begin() sẽ tăng session lên đúng giá trị này
         speaker.say(textOf(item))
     }
@@ -174,7 +178,7 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
         }
         if (speaker.session != mySession) {
             // Elantra đang nói việc khác (anh hỏi, bấm Huỷ...): trình phát dừng theo
-            if (playWhenReady && mySession >= 0) { playWhenReady = false; mySession = -1; invalidateState() }
+            if (playWhenReady && mySession >= 0) { playWhenReady = false; mySession = -1; speaker.releaseMedia(); invalidateState() }
             return
         }
         when (state) {
@@ -182,7 +186,7 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
             Speaker.State.PLAYING -> playWhenReady = true
             Speaker.State.IDLE -> if (playWhenReady) {
                 if (index < items.lastIndex) { index++; speakCurrent() }
-                else { playbackState = Player.STATE_ENDED; playWhenReady = false }
+                else { playbackState = Player.STATE_ENDED; playWhenReady = false; speaker.releaseMedia() }
             }
         }
         invalidateState()
