@@ -35,6 +35,9 @@ class VoiceProfile(private val context: Context) {
     var sampleCount = 0; private set
     var trainedAt = 0L; private set
     var corrections: Map<String, String> = emptyMap(); private set
+    /** Cách bộ nghe tiếng Việt viết ra tên "Elantra" khi anh gọi (học từ lúc huấn luyện). */
+    var wakeAliases: Set<String> = emptySet(); private set
+    var wakeHitRate = -1f; private set
 
     @Volatile private var extractor: SpeakerEmbeddingExtractor? = null
 
@@ -101,13 +104,19 @@ class VoiceProfile(private val context: Context) {
         save()
     }
 
+    fun saveWakeLearning(aliases: Set<String>, hitRate: Float) {
+        wakeAliases = aliases
+        wakeHitRate = hitRate
+        save()
+    }
+
     fun saveCorrections(map: Map<String, String>) {
         corrections = map
         save()
     }
 
     fun clear() {
-        centroid = null; sampleCount = 0; trainedAt = 0; corrections = emptyMap()
+        centroid = null; sampleCount = 0; trainedAt = 0; corrections = emptyMap(); wakeAliases = emptySet(); wakeHitRate = -1f
         kwsThreshold = 0.20f; kwsBoost = 1.5f
         file.delete()
     }
@@ -139,6 +148,8 @@ class VoiceProfile(private val context: Context) {
         kwsBoost = o.optDouble("boost", 1.5).toFloat()
         sampleCount = o.optInt("n")
         trainedAt = o.optLong("t")
+        wakeAliases = o.optJSONArray("alias")?.let { a -> List(a.length()) { a.getString(it) }.toSet() } ?: emptySet()
+        wakeHitRate = o.optDouble("hit", -1.0).toFloat()
         corrections = o.optJSONObject("fix")?.let { j -> j.keys().asSequence().associateWith { j.getString(it) } } ?: emptyMap()
     }
 
@@ -148,6 +159,7 @@ class VoiceProfile(private val context: Context) {
         o.put("thr", threshold.toDouble()).put("mean", genuineMean.toDouble())
             .put("kws", kwsThreshold.toDouble()).put("boost", kwsBoost.toDouble())
             .put("n", sampleCount).put("t", trainedAt)
+            .put("alias", JSONArray(wakeAliases.toList())).put("hit", wakeHitRate.toDouble())
             .put("fix", JSONObject(corrections))
         file.writeText(o.toString())
     }

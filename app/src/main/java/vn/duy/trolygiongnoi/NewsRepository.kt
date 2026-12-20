@@ -94,7 +94,9 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
                     .awaitAll()
             }
             // Xen kẽ các nguồn để tin không bị dồn một báo
-            val merged = interleave(items).distinctBy { normalizeTitle(it.title) }.take(MAX_TOTAL)
+            items.forEachIndexed { i, l -> Log.i(TAG, "${sources[i]}: ${l.size} tin") }
+            val merged = interleave(items.map { l -> l.sortedByDescending { it.time } })
+                .distinctBy { normalizeTitle(it.title) }.take(MAX_TOTAL)
             // 2) Tải nội dung từng bài (song song có giới hạn)
             val sem = Semaphore(4)
             var done = 0
@@ -110,7 +112,7 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
                     }
                 }.awaitAll()
             }.filter { it.body.isNotBlank() || it.title.isNotBlank() }
-                .sortedByDescending { it.time }
+            // Giữ thứ tự xen kẽ các báo (mỗi báo đã xếp mới nhất trước), không dồn một báo lên đầu
 
             if (full.isEmpty()) {
                 _status.value = Status.Error("Không lấy được tin (kiểm tra mạng hoặc link)")
@@ -187,13 +189,15 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
                 val h = runCatching { URI(href).host }.getOrNull().orEmpty()
                 if (title.split(' ').size < 6 || !h.endsWith(host.removePrefix("www.")) || isAd(title, href)) null
                 else if (!ARTICLE_LINK.containsMatchIn(href)) null
-                else Article(title, href, source, now, "", "")
+                else Article(title, href, source, 0L, "", "")
             }
             .distinctBy { it.link }
             .take(PER_SOURCE)
             .toList()
         val first = pick("h1 a[href], h2 a[href], h3 a[href], h4 a[href], a[href][title]")
-        return if (first.size >= 4) first else (first + pick("a[href]")).distinctBy { it.link }.take(PER_SOURCE)
+        val list = if (first.size >= 4) first else (first + pick("a[href]")).distinctBy { it.link }.take(PER_SOURCE)
+        // Trang chủ không ghi giờ: giữ thứ tự trên trang (bài trên cùng là mới nhất)
+        return list.mapIndexed { i, a -> a.copy(time = now - i * 60_000L) }
     }
 
     private fun fetchBody(url: String): String {
@@ -235,6 +239,7 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
     }
 
     private fun clean(s: String) = Parser.unescapeEntities(s, false).replace(Regex("\\s+"), " ").trim()
+        .replace(TITLE_JUNK, "").trim()
 
     private fun normalizeTitle(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
 
@@ -267,6 +272,9 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
             "(?i)(^|[\\s_-])(ads?|adv|advert\\w*|banner\\w*|qc|quangcao|quang-cao|sponsor\\w*|tai-tro|taitro|promo\\w*|related\\w*|lien-quan|tinlienquan|tin-lien-quan|recommend\\w*|social|share\\w*|comment\\w*|newsletter|outbrain|taboola|eclick|admicro|adsbygoogle|google-auto-placed|box-category|readmore|xem-them)([\\s_-]|$)"
 
         /** Link trông giống bài viết: .html, .chn (GenK, Autopro), mã số dài, /năm/, /bai-viet/.../12345 (Moveek), slug dài (VietGame). */
+        /** Phần thừa trong tiêu đề: "... - Tin Game" (VietGame), "Tin điện ảnh ..."/"Đánh giá phim ..." (Moveek). */
+        private val TITLE_JUNK = Regex("""\s*[-–|]\s*Tin Game\s*$|^(Tin điện ảnh|Đánh giá phim)\s+""", RegexOption.IGNORE_CASE)
+
         private val ARTICLE_LINK = Regex(
             """\.(html?|htm|chn)$|-\d{5,}|/\d{4}/|/\d{4,}/?$|/[a-z0-9]+(-[a-z0-9]+){4,}/?$""",
             RegexOption.IGNORE_CASE,

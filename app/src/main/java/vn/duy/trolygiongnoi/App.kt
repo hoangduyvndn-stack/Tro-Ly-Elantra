@@ -25,6 +25,7 @@ class App : Application() {
     lateinit var thermal: ThermalGuard; private set
     lateinit var voice: VoiceProfile; private set
     lateinit var wake: WakeEngine; private set
+    lateinit var asr: VietAsr; private set
     lateinit var memory: MemoryStore; private set
 
     override fun onCreate() {
@@ -39,7 +40,10 @@ class App : Application() {
         memory = MemoryStore(this)
         thermal = ThermalGuard(this).also { it.start() }
         voice = VoiceProfile(this)
-        wake = WakeEngine(this, voice)
+        asr = VietAsr(this)
+        wake = WakeEngine(this, voice, asr)
+        // câu trợ lý đang/vừa đọc (gồm cả câu trước đó, vì nhận dạng chạy trễ vài giây)
+        wake.speechProbe = { speaker.recentSpeech(12_000).ifBlank { null } }
         NetworkWatcher(this).start()
     }
 

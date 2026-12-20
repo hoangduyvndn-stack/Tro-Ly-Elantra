@@ -47,6 +47,8 @@ class VoiceTrainingActivity : Activity() {
 
     private lateinit var txtModel: TextView
     private lateinit var btnModel: Button
+    private lateinit var txtAsr: TextView
+    private lateinit var btnAsr: Button
     private lateinit var progressModel: ProgressBar
     private lateinit var txtPrompt: TextView
     private lateinit var txtStep: TextView
@@ -57,6 +59,8 @@ class VoiceTrainingActivity : Activity() {
     private lateinit var btnCommand: Button
 
     private val clips = mutableListOf<FloatArray>()
+    private var heardCalls: List<String> = emptyList()
+    private var lastMiss = ""
     private var recording = false
     private var cmdIndex = 0
     private val heard = linkedMapOf<String, String>()
@@ -79,6 +83,21 @@ class VoiceTrainingActivity : Activity() {
         progressModel = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000; visibility = android.view.View.GONE }
         body.addView(progressModel)
         btnModel = button("Tải mô hình (28 MB)") { downloadModel() }; body.addView(btnModel, lp())
+        txtAsr = muted(""); body.addView(txtAsr)
+        btnAsr = button("Tải bộ nghe tiếng Việt (~${VietAsr.SIZE_MB} MB)") { app.asr.ensure(app.scope) { app.wake.reload() } }; body.addView(btnAsr, lp())
+        body.post { scope.launch {
+            app.asr.state.collect { st ->
+                txtAsr.text = "Bộ nghe tiếng Việt: " + when (st) {
+                    is VietAsr.State.Ready -> "đã có."
+                    is VietAsr.State.Downloading -> "đang tải ${(st.progress * 100).toInt()}%…"
+                    is VietAsr.State.Extracting -> "đang giải nén…"
+                    is VietAsr.State.Error -> st.message
+                    is VietAsr.State.Missing -> "chưa có. Nên tải trước khi thu âm để app học cách anh đọc tên."
+                }
+                btnAsr.visibility = if (st is VietAsr.State.Ready || st is VietAsr.State.Downloading || st is VietAsr.State.Extracting) android.view.View.GONE else android.view.View.VISIBLE
+                showProfile()
+            }
+        } }
 
         // 2. Thu âm
         body.addView(title("Bước 2: Thu ${PROMPTS.size} câu giọng anh", 18f))
@@ -236,6 +255,17 @@ class VoiceTrainingActivity : Activity() {
                     }
                 }
                 app.voice.saveTraining(embs, best.first, best.second)
+                // Học cách bộ nghe tiếng Việt viết tên "Elantra" theo giọng anh
+                if (app.asr.isInstalled()) {
+                    val callIdx = PROMPTS.indices.filter { PROMPTS[it].contains("{ten}") && !PROMPTS[it].contains(",") &&
+                        !PROMPTS[it].lowercase().contains("stop") && !PROMPTS[it].contains("tắt") }
+                    val texts = callIdx.map { runCatching { app.asr.transcribe(clips[it]) }.getOrDefault("") }
+                    val hits = texts.count { WakeMatcher.find(it) != null }
+                    val aliases = texts.filter { it.isNotBlank() && WakeMatcher.find(it) == null }
+                        .mapNotNull { WakeMatcher.learnAlias(it) }.toSet()
+                    heardCalls = texts
+                    app.voice.saveWakeLearning(aliases, hits.toFloat() / maxOf(1, texts.size))
+                }
                 Triple(embs.size, bestRate, best)
             }
             if (result == null) { txtResult.text = "Không phân tích được, thu lại giúp em nhé."; return@launch }
@@ -250,7 +280,11 @@ class VoiceTrainingActivity : Activity() {
         txtResult.text = if (!v.enrolled) "Chưa huấn luyện." else
             "Đã học ${v.sampleCount} câu. Độ giống giọng trung bình giữa các câu: ${"%.2f".format(v.genuineMean)}. " +
                 "Ngưỡng chấp nhận: ${"%.2f".format(v.threshold)} (càng cao càng khó người khác gọi). " +
-                "Ngưỡng nghe từ khoá: ${"%.2f".format(v.kwsThreshold)}, điểm thưởng ${"%.1f".format(v.kwsBoost)}."
+                (if (app.asr.isInstalled()) {
+                    (if (v.wakeHitRate >= 0) "Bộ nghe tiếng Việt nhận ra tên ${(v.wakeHitRate * 100).toInt()}% câu gọi mẫu" else "Bộ nghe tiếng Việt đã sẵn sàng") +
+                        (if (v.wakeAliases.isNotEmpty()) ", đã học thêm ${v.wakeAliases.size} cách anh đọc tên." else ".") +
+                        (if (heardCalls.isNotEmpty()) " Nghe được: " + heardCalls.joinToString(" | ") else "")
+                } else "Chưa có bộ nghe tiếng Việt: tải ở Bước 1 để gọi “${AppConfig.raw("ten")} ơi” nhạy hơn.")
     }
 
     // ---------------- Bước 3 ----------------
@@ -328,13 +362,17 @@ class VoiceTrainingActivity : Activity() {
             recording = false; level.progress = 0
             if (clip == null || clip.size < WakeEngine.SR / 3) { toast("Chưa nghe thấy gì"); return@launch }
             val (kw, verdict) = withContext(Dispatchers.Default) {
-                app.wake.detectOffline(clip, app.voice.kwsThreshold, app.voice.kwsBoost) to app.voice.verify(clip)
+                val k = if (app.asr.isInstalled()) {
+                    val t = app.asr.transcribe(clip)
+                    if (WakeMatcher.find(t, app.voice.wakeAliases) != null) "nghe thành “$t”" else { lastMiss = t; "" }
+                } else app.wake.detectOffline(clip, app.voice.kwsThreshold, app.voice.kwsBoost)
+                k to app.voice.verify(clip)
             }
             val score = verdict.second
             AlertDialog.Builder(this@VoiceTrainingActivity)
                 .setTitle("Kết quả")
                 .setMessage(
-                    (if (kw.isNotBlank()) "✓ Nghe ra từ khoá ($kw)." else "✗ Chưa nghe ra từ khoá, thử nói rõ “${AppConfig.raw("ten")}” hơn.") + "\n" +
+                    (if (kw.isNotBlank()) "✓ Nghe ra tên ($kw)." else "✗ Chưa nhận ra tên" + (if (lastMiss.isNotBlank()) " (nghe thành “$lastMiss”)" else "") + ". Làm Bước 2 để app học cách anh đọc tên.") + "\n" +
                         (if (score == null) "Chưa có dấu vân giọng (hãy làm Bước 2)."
                         else "Độ giống giọng anh: ${"%.2f".format(score)} / ngưỡng ${"%.2f".format(app.voice.threshold)} → " +
                             if (verdict.first) "đúng giọng chủ nhà ✓" else "không nhận là giọng anh ✗")

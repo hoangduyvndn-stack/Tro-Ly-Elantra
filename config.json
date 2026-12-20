@@ -1,12 +1,12 @@
 {
-  "versionCode": 10,
-  "versionName": "0.10.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.10.0.apk",
-  "notes": "Cấu hình gọn theo nhóm, AI tự nghĩ lời chào, báo mới: VietGame, GenK, Autopro, Moveek.",
+  "versionCode": 11,
+  "versionName": "0.11.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.11.0.apk",
+  "notes": "Gọi Elantra bằng bộ nghe tiếng Việt, ngắt lời khi đang đọc, sửa tin Autopro và chọn tin theo chủ đề.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",
-    "https://autopro.com.vn/index.rss",
+    "https://autopro.com.vn/home.rss",
     "https://moveek.com/tin-tuc/"
   ],
   "rules": {

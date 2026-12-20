@@ -17,7 +17,8 @@ class Prefs(context: Context) {
         get() {
             val raw = sp.getString(KEY_SOURCES, null) ?: return RemoteConfig.sources ?: DEFAULT_SOURCES
             val arr = JSONArray(raw)
-            return List(arr.length()) { arr.getString(it) }
+            // index.rss của Autopro chỉ là trang giới thiệu, nguồn tin thật là home.rss
+            return List(arr.length()) { arr.getString(it).replace("autopro.com.vn/index.rss", "autopro.com.vn/home.rss") }
         }
         set(value) = sp.edit().putString(KEY_SOURCES, JSONArray(value).toString()).apply()
 
@@ -48,7 +49,7 @@ class Prefs(context: Context) {
         val DEFAULT_SOURCES = listOf(
             "https://vietgame.asia/tin-game/",
             "https://genk.vn/",
-            "https://autopro.com.vn/index.rss",
+            "https://autopro.com.vn/home.rss",
             "https://moveek.com/tin-tuc/",
         )
     }

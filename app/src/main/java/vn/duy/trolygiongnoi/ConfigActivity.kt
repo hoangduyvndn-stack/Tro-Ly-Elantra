@@ -16,11 +16,15 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import kotlinx.coroutines.launch
 
 /** Màn hình Cấu hình: các mục thu gọn theo nhóm việc. Lưu là có hiệu lực ngay. */
 class ConfigActivity : Activity() {
 
     private val inputs = linkedMapOf<String, () -> String>()
+    private var asrJob: kotlinx.coroutines.Job? = null
+
+    override fun onDestroy() { asrJob?.cancel(); super.onDestroy() }
     private val dp get() = resources.displayMetrics.density
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,7 +74,21 @@ class ConfigActivity : Activity() {
 
         // Giọng nói: huấn luyện
         sections[AppConfig.G_VOICE]?.let { box ->
-            box.addView(muted(if ((application as App).voice.enrolled) "Đã huấn luyện giọng anh." else "Chưa huấn luyện giọng."))
+            val app = application as App
+            val asrInfo = muted("")
+            box.addView(asrInfo)
+            fun showAsr(st: VietAsr.State) {
+                asrInfo.text = "Bộ nghe tiếng Việt (bắt tiếng “" + AppConfig.raw("ten") + " ơi”): " + when (st) {
+                    is VietAsr.State.Ready -> "đã sẵn sàng."
+                    is VietAsr.State.Downloading -> "đang tải ${(st.progress * 100).toInt()}%…"
+                    is VietAsr.State.Extracting -> "đang giải nén…"
+                    is VietAsr.State.Error -> st.message + ". Bấm nút dưới để tải lại."
+                    is VietAsr.State.Missing -> "chưa tải (khoảng ${VietAsr.SIZE_MB} MB, một lần)."
+                }
+            }
+            app.scope.launch { app.asr.state.collect { st -> runOnUiThread { showAsr(st) } } }.also { asrJob = it }
+            box.addView(button("Tải bộ nghe tiếng Việt") { app.asr.ensure(app.scope) { app.wake.reload() } }.withTopMargin())
+            box.addView(muted(if (app.voice.enrolled) "Đã huấn luyện giọng anh." else "Chưa huấn luyện giọng."))
             box.addView(button("Huấn luyện giọng nói") { startActivity(Intent(this, VoiceTrainingActivity::class.java)) }.withTopMargin())
         }
 

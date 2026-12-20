@@ -68,16 +68,33 @@ class MainActivity : Activity(), Speaker.Listener {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_WAKE, false)) startListening()
+        if (intent.getBooleanExtra(EXTRA_WAKE, false)) onWakeKeyword(WakeEngine.Kind.WAKE, intent.getStringExtra(EXTRA_COMMAND).orEmpty(), beep = false)
         else if (intent.getBooleanExtra(Car.EXTRA_FROM_CAR, false)) greetCar()
     }
 
     /** Bộ nghe nền vừa nghe thấy "Elantra ơi" hoặc "Stop Elantra". */
-    fun onWakeKeyword(kind: WakeEngine.Kind) {
+    fun onWakeKeyword(kind: WakeEngine.Kind, command: String = "", beep: Boolean = true) {
         if (kind == WakeEngine.Kind.STOP) { stopSession(); return }
         if (listening) return
-        WakeService.beep(this)
-        btnMic.postDelayed({ startListening() }, 200)
+        // Đang đọc (vd. danh sách tin dài) thì dừng ngay để nghe anh nói
+        cancelledByUser = true
+        assistant.cancel()
+        cancelledByUser = false
+        // "Elantra ơi, đọc tin tức": đã nghe rõ cả câu lệnh thì làm luôn, không cần hỏi lại
+        if (command.split(' ').count { it.isNotBlank() } >= 2 && !Assistant.isStop(command)) {
+            userLine = command
+            controls.visibility = View.VISIBLE
+            assistant.handle(app.voice.correct(command))
+            return
+        }
+        if (beep) WakeService.beep(this)
+        btnMic.postDelayed({ startListening() }, 250)
+    }
+
+    /** Nghe thấy tên nhưng giọng không khớp chủ nhà. */
+    fun onWakeRejected(score: Float?) {
+        txtHint.text = AppConfig.fill("Nghe có người gọi {ten} nhưng giọng chưa khớp" + (score?.let { " (%.2f)".format(it) } ?: "") +
+            ". Nếu là anh, thử huấn luyện giọng lại hoặc giảm Độ nghiêm.")
     }
 
     /** "Stop Elantra" / "Elantra tắt": huỷ phiên gọi (kể cả khi gọi nhầm). */
@@ -178,8 +195,9 @@ class MainActivity : Activity(), Speaker.Listener {
         applyUiTexts()
         if (AppConfig.bool("goi_bang_giong") && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             WakeService.start(this)
+            app.asr.ensure(app.scope) { app.wake.reload() } // tải bộ nghe tiếng Việt (~60 MB, một lần)
         }
-        if (intent?.getBooleanExtra(EXTRA_WAKE, false) == true) btnMic.post { startListening() }
+        if (intent?.getBooleanExtra(EXTRA_WAKE, false) == true) btnMic.post { onWakeKeyword(WakeEngine.Kind.WAKE, intent?.getStringExtra(EXTRA_COMMAND).orEmpty(), beep = false) }
         else if (intent?.getBooleanExtra(Car.EXTRA_FROM_CAR, false) == true) greetCar()
         else if (savedInstanceState == null && AppConfig.bool("chao_khi_mo")) {
             userLine = ""
@@ -460,6 +478,11 @@ class MainActivity : Activity(), Speaker.Listener {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        // Lần đầu mới cho quyền micro: bật luôn bộ nghe "Elantra ơi" (trước đây phải mở lại app)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && AppConfig.bool("goi_bang_giong")) {
+            WakeService.start(this)
+            app.asr.ensure(app.scope) { app.wake.reload() }
+        }
         if (requestCode == REQ_AUDIO && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             toast("Cần quyền micro để nghe giọng nói")
         }
@@ -478,6 +501,7 @@ class MainActivity : Activity(), Speaker.Listener {
 
     companion object {
         const val EXTRA_WAKE = "wake"
+        const val EXTRA_COMMAND = "command"
         @Volatile var foreground: MainActivity? = null
         private const val REQ_AUDIO = 1
         private const val REQ_PICK_MODEL = 2

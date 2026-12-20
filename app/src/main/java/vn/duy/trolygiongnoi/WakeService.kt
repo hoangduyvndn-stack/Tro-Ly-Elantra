@@ -44,15 +44,21 @@ class WakeService : Service(), WakeEngine.Listener {
         startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
     }
 
-    override fun onKeyword(kind: WakeEngine.Kind, score: Float?) {
+    override fun onKeyword(kind: WakeEngine.Kind, score: Float?, command: String) {
         val ui = MainActivity.foreground
-        if (ui != null) { ui.onWakeKeyword(kind); return }
-        if (kind == WakeEngine.Kind.STOP) { app.speaker.cancel(); return }
+        if (ui != null) { ui.onWakeKeyword(kind, command); return }
+        app.speaker.cancel() // đang đọc dưới nền thì dừng ngay để nghe anh
+        if (kind == WakeEngine.Kind.STOP) return
         beep(this)
         val open = Intent(this, MainActivity::class.java)
             .putExtra(MainActivity.EXTRA_WAKE, true)
+            .putExtra(MainActivity.EXTRA_COMMAND, command)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (Settings.canDrawOverlays(this)) runCatching { startActivity(open) }
+    }
+
+    override fun onRejected(score: Float?) {
+        MainActivity.foreground?.onWakeRejected(score)
     }
 
     override fun onDestroy() {

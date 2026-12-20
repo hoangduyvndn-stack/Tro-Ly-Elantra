@@ -14,19 +14,27 @@ import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineStream
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import com.k2fsa.sherpa.onnx.SileroVadModelConfig
+import com.k2fsa.sherpa.onnx.Vad
+import com.k2fsa.sherpa.onnx.VadModelConfig
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Nghe từ khoá liên tục, hoàn toàn offline (sherpa-onnx, mô hình Zipformer 3,3 triệu tham số):
- *  - Gọi dậy: "Elantra ơi", "Này Elantra", "Hey Elantra", "Wake up Elantra"
- *  - Dừng:    "Stop Elantra"  ("Elantra tắt" được xử lý sau khi nhận giọng)
- * Khi nghe thấy, kiểm tra thêm dấu vân giọng để chỉ chủ nhà mới gọi được.
+ * Nghe tiếng gọi liên tục, hoàn toàn offline:
+ *  - Cách chính (từ bản 0.10.1): bộ phát hiện tiếng nói Silero cắt từng câu ngắn → bộ nghe tiếng Việt (VietAsr)
+ *    viết ra chữ → WakeMatcher tìm "Elantra" theo âm tiếng Việt ("ê lan tra", "e lăng cha"...).
+ *  - Dự phòng khi chưa tải bộ nghe tiếng Việt: bộ nghe từ khoá tiếng Anh nhỏ (Zipformer 3,3 triệu tham số).
+ * Nghe thấy tên thì kiểm tra dấu vân giọng để chỉ chủ nhà mới gọi được.
+ * Gọi được cả khi trợ lý đang đọc (để ngắt lời), trừ lúc chính trợ lý đang đọc tên mình.
  */
-class WakeEngine(private val context: Context, private val voice: VoiceProfile) {
+class WakeEngine(private val context: Context, private val voice: VoiceProfile, private val asr: VietAsr) {
 
     enum class Kind { WAKE, STOP }
 
     interface Listener {
-        fun onKeyword(kind: Kind, score: Float?)
+        /** [command]: phần anh nói tiếp ngay sau tên, ví dụ "Elantra ơi đọc tin tức" → "đọc tin tức". */
+        fun onKeyword(kind: Kind, score: Float?, command: String)
         fun onRejected(score: Float?) {}
     }
 
@@ -41,8 +49,62 @@ class WakeEngine(private val context: Context, private val voice: VoiceProfile) 
     private val ring = FloatArray(SR * 5 / 2)
     private var ringPos = 0
     private var lastFire = 0L
-    /** Đang trong lúc trợ lý nói: chỉ nhận lệnh dừng (tránh tự nghe tên mình qua loa). */
+    /** Trợ lý đang nói. */
     @Volatile var speakingGuard = false
+    /** Câu trợ lý đang đọc: nếu có tên mình thì bỏ qua tiếng gọi (tránh tự nghe tên mình qua loa). */
+    @Volatile var speakingText = ""
+    /** Câu gần nhất bộ nghe tiếng Việt nghe được (để xem khi thử). */
+    @Volatile var lastHeard = ""; private set
+    @Volatile private var needReinit = false
+    private var vad: Vad? = null
+    private val decoder = Executors.newSingleThreadExecutor { r -> Thread(r, "wake-asr") }
+    private val pending = AtomicInteger(0)
+
+    val usingVietnamese get() = asr.isInstalled()
+
+    /** Trả về câu trợ lý đang đọc, hoặc null nếu đang im. */
+    @Volatile var speechProbe: (() -> String?)? = null
+
+    private fun selfSaysName(): Boolean {
+        val t = speechProbe?.invoke() ?: (if (speakingGuard) speakingText else return false)
+        return t.isNotBlank() && (WakeMatcher.find(t) != null || Assistant.fold(t.lowercase()).contains(Assistant.fold(AppConfig.raw("ten").lowercase())))
+    }
+
+    private fun ensureVad(): Vad {
+        vad?.let { return it }
+        val cfg = VadModelConfig(
+            sileroVadModelConfig = SileroVadModelConfig(
+                model = "vad/silero_vad.onnx", threshold = 0.5f, minSilenceDuration = 0.35f,
+                minSpeechDuration = 0.25f, windowSize = 512, maxSpeechDuration = 6f,
+            ),
+            sampleRate = SR, numThreads = 1, provider = "cpu",
+        )
+        return Vad(context.assets, cfg).also { vad = it }
+    }
+
+    /** Một câu nói vừa kết thúc: viết ra chữ rồi tìm tiếng gọi. */
+    private fun onSegment(samples: FloatArray) {
+        if (samples.size < SR * 3 / 10) return
+        if (pending.get() >= 2) return // máy đang bận, bỏ bớt câu cũ
+        pending.incrementAndGet()
+        decoder.execute {
+            try {
+                val head = if (samples.size > SR * 5) samples.copyOf(SR * 5) else samples
+                val text = runCatching { asr.transcribe(head) }.getOrElse { Log.e(TAG, "asr", it); "" }
+                if (text.isBlank()) return@execute
+                lastHeard = text
+                val hit = WakeMatcher.find(text, voice.wakeAliases) ?: return@execute
+                if (!hit.stop && selfSaysName()) return@execute
+                val now = System.currentTimeMillis()
+                if (now - lastFire < 1500) return@execute
+                lastFire = now
+                val kind = if (hit.stop) Kind.STOP else Kind.WAKE
+                val (ok, score) = voice.verify(if (samples.size > SR * 3) samples.copyOf(SR * 3) else samples)
+                val cmd = Assistant.capitalizeFirst(hit.command)
+                main.post { if (ok) listener?.onKeyword(kind, score, cmd) else listener?.onRejected(score) }
+            } finally { pending.decrementAndGet() }
+        }
+    }
 
     val isRunning get() = running
 
@@ -100,46 +162,66 @@ class WakeEngine(private val context: Context, private val voice: VoiceProfile) 
     fun resume() { paused = false }
 
     /** Áp lại ngưỡng mới sau khi huấn luyện. */
-    fun reload() { stream?.let { s -> s.release() }; stream = null }
+    fun reload() { stream?.let { s -> s.release() }; stream = null; needReinit = true }
 
     @SuppressLint("MissingPermission")
     private fun loop() {
-        val spotter = runCatching { ensureKws() }.getOrElse { Log.e(TAG, "kws init", it); running = false; return }
         val minBuf = AudioRecord.getMinBufferSize(SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         var rec: AudioRecord? = null
         val buf = ShortArray(SR / 10)
+        var viet = false
+        var spotter: KeywordSpotter? = null
         try {
             while (running) {
                 if (paused) {
                     rec?.let { runCatching { it.stop() }; it.release() }; rec = null
+                    vad?.reset()
                     Thread.sleep(150)
                     continue
                 }
-                if (rec == null) {
-                    rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SR, AudioFormat.CHANNEL_IN_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, SR))
-                    if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); rec = null; Thread.sleep(1000); continue }
-                    rec.startRecording()
-                    stream?.release()
-                    stream = spotter.createStream(keywordSpec())
+                if (rec == null || needReinit) {
+                    needReinit = false
+                    viet = asr.isInstalled() && runCatching { ensureVad() }.onFailure { Log.e(TAG, "vad", it) }.isSuccess
+                    if (!viet && spotter == null) {
+                        spotter = runCatching { ensureKws() }.getOrElse { Log.e(TAG, "kws init", it); running = false; return }
+                    }
+                    if (rec == null) {
+                        rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SR, AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, SR * 4))
+                        if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); rec = null; Thread.sleep(1000); continue }
+                        // Khử tiếng vọng từ loa (giọng trợ lý) và tiếng ồn, nếu máy hỗ trợ
+                        runCatching { if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) android.media.audiofx.AcousticEchoCanceler.create(rec.audioSessionId)?.enabled = true }
+                        runCatching { if (android.media.audiofx.NoiseSuppressor.isAvailable()) android.media.audiofx.NoiseSuppressor.create(rec.audioSessionId)?.enabled = true }
+                        rec.startRecording()
+                    }
+                    stream?.release(); stream = null
+                    if (!viet) stream = spotter!!.createStream(keywordSpec())
+                    vad?.reset()
                 }
                 val n = rec.read(buf, 0, buf.size)
                 if (n <= 0) continue
                 val f = FloatArray(n) { buf[it] / 32768f }
                 for (x in f) { ring[ringPos] = x; ringPos = (ringPos + 1) % ring.size }
+                if (viet) {
+                    val v = vad ?: continue
+                    v.acceptWaveform(f)
+                    while (!v.empty()) { val seg = v.front(); v.pop(); onSegment(seg.samples) }
+                    continue
+                }
+                val sp = spotter ?: continue
                 val s = stream ?: continue
                 s.acceptWaveform(f, SR)
-                while (spotter.isReady(s)) spotter.decode(s)
-                val kw = spotter.getResult(s).keyword
+                while (sp.isReady(s)) sp.decode(s)
+                val kw = sp.getResult(s).keyword
                 if (kw.isNotBlank()) {
-                    spotter.reset(s)
+                    sp.reset(s)
                     val now = System.currentTimeMillis()
                     if (now - lastFire < 1500) continue
                     lastFire = now
                     val kind = if (kw.contains("STOP")) Kind.STOP else Kind.WAKE
-                    if (kind == Kind.WAKE && speakingGuard) continue
+                    if (kind == Kind.WAKE && selfSaysName()) continue
                     val (ok, score) = voice.verify(lastSeconds(1.6f))
-                    main.post { if (ok) listener?.onKeyword(kind, score) else listener?.onRejected(score) }
+                    main.post { if (ok) listener?.onKeyword(kind, score, "") else listener?.onRejected(score) }
                 }
             }
         } catch (t: Throwable) {

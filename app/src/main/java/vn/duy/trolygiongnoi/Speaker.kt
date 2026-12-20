@@ -37,6 +37,15 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
     private var streamOpen = false
 
     var state = State.IDLE; private set
+    /** Câu đang đọc (bộ nghe tiếng gọi dùng để không tự nghe tên mình). */
+    @Volatile var currentText = ""; private set
+    private val recent = ArrayDeque<Pair<Long, String>>()
+
+    /** Những câu trợ lý vừa đọc trong [ms] mili giây gần đây (tiếng vọng có thể tới trễ). */
+    fun recentSpeech(ms: Long): String = synchronized(recent) {
+        val from = System.currentTimeMillis() - ms
+        recent.filter { it.first >= from }.joinToString(" ") { it.second }
+    }
     var listener: Listener? = null
 
     val engineVoices: List<Voice>
@@ -180,6 +189,8 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
         }
         val text = sentences[index]
         speaking = true
+        currentText = text
+        synchronized(recent) { recent.addLast(System.currentTimeMillis() to text); while (recent.size > 8) recent.removeFirst() }
         listener?.onSentence(index, text)
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), "g${generation}_$index")
     }

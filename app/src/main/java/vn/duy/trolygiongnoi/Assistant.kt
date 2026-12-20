@@ -99,7 +99,8 @@ class Assistant(
             n.contains("tin tiep") || n.contains("bai tiep") || n.contains("tin sau") || n.contains("bai sau") ->
                 readFromList(lastArticle + 1)
             num != null && (newsMode || newsish) -> readFromList(num - 1)
-            Regex("(doi|chuyen|sang) .*(chu de|tin|bai|ve)|(tin|bai)( [a-z]+){0,2} (ve|lien quan)|chu de").containsMatchIn(n) && newsish ->
+            (Regex("(doi|chuyen|sang) .*(chu de|tin|bai|ve)|(tin|bai)( [a-z]+){0,4} (ve|lien quan)|chu de").containsMatchIn(n) ||
+                TOPICS.any { it.first.containsMatchIn(n) }) && newsish ->
                 if (newsMode && SINGLE_PICK.containsMatchIn(n)) pickArticle(utterance) else topicNews(utterance)
             Regex("(doc|nghe|co|xem|ban|ke).*(tin tuc|tin moi|ban tin|tieu de|thoi su|bao)").containsMatchIn(n) ||
                 n == "tin tuc" -> readHeadlines()
@@ -273,8 +274,13 @@ class Assistant(
     /** "Đổi sang các bài về thị trường xe hơi" */
     private fun topicNews(utterance: String) {
         if (noNewsReply()) return
-        if (!fastReady) { readHeadlines(); return }
         val pool = pool()
+        val byWords = topicMatches(utterance, pool)
+        if (!fastReady) {
+            if (byWords.isEmpty()) reply(AppConfig.fill("Dạ, hiện {xung} chưa thấy tin nào về chủ đề đó ạ."))
+            else speakList(byWords.take(headlineCount()), AppConfig.fill("Dạ, có ${minOf(byWords.size, headlineCount())} tin về chủ đề đó."))
+            return
+        }
         speaker.begin(streaming = true)
         speaker.append(AppConfig.fill("Dạ, để {xung} tìm."))
         onText("…")
@@ -284,14 +290,19 @@ class Assistant(
                     "Chọn tối đa ${headlineCount()} tin đúng chủ đề chủ nhà muốn. Chỉ trả về các số thứ tự cách nhau bằng dấu phẩy. Nếu không có tin nào phù hợp thì trả về 0."
                 parseNumbers(app.llmFast.oneShot(FAST_SYSTEM, prompt, maxTokens = 80), pool.size)
             }.getOrDefault(emptyList())
-            if (picked.isEmpty()) {
+            // Gộp với kết quả dò theo từ khoá (phòng khi E2B chọn sót hoặc trả lời sai định dạng)
+            val chosen = (picked.map { pool[it - 1] } + byWords).distinct().take(headlineCount())
+            if (chosen.isEmpty()) {
                 speaker.append(AppConfig.fill("Dạ, hiện {xung} chưa thấy tin nào về chủ đề đó. {goi} muốn nghe các tin mới nhất không ạ?"))
                 speaker.endStream()
                 return@launch
             }
-            speakListSuspend(picked.map { pool[it - 1] }, AppConfig.fill("Dạ, có ${picked.size} tin hợp ý {goi} đây."))
+            speakListSuspend(chosen, AppConfig.fill("Dạ, có ${chosen.size} tin hợp ý {goi} đây."))
         }
     }
+
+    /** Dò tin theo chủ đề bằng từ khoá (không cần AI): từ anh nói + từ đồng nghĩa + báo chuyên về chủ đề đó. */
+    internal fun topicMatches(utterance: String, pool: List<Article>): List<Article> = topicMatchesStatic(utterance, pool)
 
     /** "Tôi chọn bài về GTA": E2B tìm bài khớp trong danh sách vừa đọc (rồi tới toàn bộ tin). */
     private fun pickArticle(utterance: String) {
@@ -564,6 +575,42 @@ class Assistant(
         }
 
         /** Bỏ dấu tiếng Việt để so khớp lệnh dễ hơn. */
+        private val TOPICS = listOf(
+            Triple(Regex("xe hoi|o to|oto|\\bxe\\b|vinfast|toyota|hyundai"),
+                listOf("xe", "o to", "oto", "vinfast", "toyota", "hyundai", "kia", "mazda", "ford", "honda", "mitsubishi", "mercedes", "bmw", "audi", "porsche", "tesla", "byd", "suv", "sedan", "ban tai", "dong co", "mo to", "lexus", "nissan", "suzuki", "peugeot"),
+                listOf("autopro")),
+            Triple(Regex("game|tro choi|choi game"),
+                listOf("game", "gta", "steam", "playstation", "ps5", "xbox", "nintendo", "switch", "esports", "dlc", "mod", "fps", "rpg", "minecraft", "valorant", "lien minh"),
+                listOf("vietgame")),
+            Triple(Regex("phim|dien anh|rap chieu|chieu rap|movie"),
+                listOf("phim", "dien anh", "rap", "trailer", "marvel", "dc", "avengers", "oscar", "dao dien", "dien vien", "phong ve", "khoi chieu"),
+                listOf("moveek")),
+            Triple(Regex("cong nghe|phan cung|may tinh|\\bpc\\b|dien thoai|laptop|chip|cpu|gpu|card do hoa"),
+                listOf("cpu", "gpu", "chip", "intel", "amd", "nvidia", "rtx", "radeon", "ryzen", "laptop", "pc", "may tinh", "dien thoai", "iphone", "samsung", "apple", "android", "windows", "ai", "ram", "ssd", "man hinh", "cong nghe"),
+                listOf("genk")),
+        )
+        private val TOPIC_STOP = setOf("doc", "cac", "nhung", "tin", "tuc", "moi", "nhat", "ve", "chu", "de", "bai", "bao", "cho", "anh", "em",
+            "nghe", "hay", "di", "nhe", "nha", "lien", "quan", "doi", "sang", "chuyen", "toi", "minh", "muon", "xem", "gan", "day", "hom", "nay", "mot", "so", "vai")
+
+        fun topicMatchesStatic(utterance: String, pool: List<Article>): List<Article> {
+            val n = fold(utterance.lowercase())
+            val words = mutableSetOf<String>()
+            val sources = mutableSetOf<String>()
+            for ((re, syn, src) in TOPICS) if (re.containsMatchIn(n)) { words += syn; sources += src }
+            // các từ còn lại sau "về"/"chủ đề" (vd. "tin về GTA 6")
+            val tail = Regex("(?:ve|chu de|lien quan)\\s+(.+)$").find(n)?.groupValues?.get(1).orEmpty()
+            tail.split(' ').filter { it.length >= 2 && it !in TOPIC_STOP }.forEach { words += it }
+            if (words.isEmpty() && sources.isEmpty()) return emptyList()
+            fun hasWord(text: String, w: String) = Regex("(^|[^a-z0-9])" + Regex.escape(w) + "($|[^a-z0-9])").containsMatchIn(text)
+            return pool.map { a ->
+                val t = fold(a.title.lowercase())
+                val score = words.count { hasWord(t, it) } * 2 + (if (sources.any { fold(a.link.lowercase()).contains(it) }) 1 else 0)
+                a to score
+            }.filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }
+        }
+
+        fun capitalizeFirst(s: String) = s.replaceFirstChar { it.uppercaseChar() }
+
         fun fold(s: String): String =
             Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
                 .replace('đ', 'd').replace('Đ', 'D')
