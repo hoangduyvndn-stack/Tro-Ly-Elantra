@@ -13,8 +13,8 @@ android {
         applicationId = "vn.duy.trolygiongnoi"
         minSdk = 31
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.13.0"
+        versionCode = 15
+        versionName = "0.14.0"
         buildConfigField("String", "CONFIG_URL", "\"https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/main/config.json\"")
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -64,5 +64,7 @@ dependencies {
     implementation(files("libs/sherpa-onnx-1.13.8.aar"))
     // giải nén mô hình nghe tiếng Việt (.tar.bz2) tải từ trang phát hành của sherpa-onnx
     implementation("org.apache.commons:commons-compress:1.27.1")
+    // Android Auto: app loại media, Elantra đọc tin qua màn hình xe
+    implementation("androidx.media3:media3-session:1.10.0")
 }
 dependencies { testImplementation("junit:junit:4.13.2") }

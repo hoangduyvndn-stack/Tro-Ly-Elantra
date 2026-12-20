@@ -47,6 +47,10 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
         recent.filter { it.first >= from }.joinToString(" ") { it.second }
     }
     var listener: Listener? = null
+    /** Thêm người nghe trạng thái (ví dụ trình phát cho Android Auto), ngoài [listener] của màn hình chính. */
+    val observers = java.util.concurrent.CopyOnWriteArrayList<Listener>()
+    /** Tăng mỗi khi bắt đầu nội dung mới hoặc huỷ: biết nội dung đang đọc có còn là của mình không. */
+    @Volatile var session = 0; private set
 
     val engineVoices: List<Voice>
         get() = tts?.voices?.filter { it.locale.language == "vi" }
@@ -119,6 +123,7 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
 
     /** Bắt đầu một câu trả lời mới. [streaming] = true nếu văn bản sẽ còn được thêm vào. */
     fun begin(streaming: Boolean) {
+        session++
         stopInternal()
         sentences.clear()
         index = 0
@@ -157,6 +162,7 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
     }
 
     fun cancel() {
+        session++
         stopInternal()
         sentences.clear()
         index = 0
@@ -233,6 +239,7 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
         if (s == State.PLAYING) requestFocus() else abandonFocus()
         state = s
         listener?.onStateChanged(s)
+        observers.forEach { it.onStateChanged(s) }
     }
 
     fun shutdown() {

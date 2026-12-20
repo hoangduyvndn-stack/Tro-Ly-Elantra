@@ -1,0 +1,210 @@
+package vn.duy.trolygiongnoi
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Bundle
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaSession
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.launch
+
+/**
+ * Trợ lý Elantra trên Android Auto (loại app "media" — loại duy nhất Android Auto cho phép cài ngoài Play Store).
+ * Màn hình xe hiện các thư mục: Tin mới, Chủ đề, Nghe nhanh. Chọn một tin là Elantra đọc, tự sang tin sau.
+ * Nói với trợ lý của xe: "Play tin công nghệ on Trợ lý Elantra" → tìm và đọc tin theo chủ đề.
+ */
+@OptIn(UnstableApi::class)
+class AutoMediaService : MediaLibraryService() {
+
+    private val app get() = application as App
+    private var session: MediaLibrarySession? = null
+    private lateinit var player: SpeechPlayer
+    /** Danh sách đã hiện cho xe gần nhất, để chọn một tin thì phát cả danh sách từ tin đó. */
+    private val lastLists = mutableMapOf<String, List<MediaItem>>()
+    private var lastSearch: List<MediaItem> = emptyList()
+
+    override fun onCreate() {
+        super.onCreate()
+        player = SpeechPlayer(app) { textFor(it) }
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        session = MediaLibrarySession.Builder(this, player, Callback())
+            .setSessionActivity(open)
+            .build()
+        app.scope.launch {
+            if (app.news.articles.isEmpty()) app.news.loadCache()
+            app.news.refreshIfStale(30)
+        }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
+
+    override fun onDestroy() {
+        session?.run { player.release(); release() }
+        session = null
+        super.onDestroy()
+    }
+
+    // ---------------- Danh mục cho màn hình xe ----------------
+
+    private fun folder(id: String, title: String, subtitle: String? = null, gridChildren: Boolean = false) = MediaItem.Builder()
+        .setMediaId(id)
+        .setMediaMetadata(
+            MediaMetadata.Builder().setTitle(title).setSubtitle(subtitle)
+                .setIsBrowsable(true).setIsPlayable(false)
+                .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
+                .setExtras(Bundle().apply {
+                    putInt(HINT_BROWSABLE, if (gridChildren) 2 else 1)
+                    putInt(HINT_PLAYABLE, 1)
+                })
+                .build()
+        ).build()
+
+    private fun action(id: String, title: String, subtitle: String) = MediaItem.Builder()
+        .setMediaId(id)
+        .setMediaMetadata(
+            MediaMetadata.Builder().setTitle(title).setSubtitle(subtitle)
+                .setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_NEWS).build()
+        ).build()
+
+    private fun articleItem(a: Article) = MediaItem.Builder()
+        .setMediaId(ART + a.link)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(a.title.take(90))
+                .setArtist(a.source)
+                .setSubtitle(a.source)
+                .setIsBrowsable(false).setIsPlayable(true)
+                .setMediaType(MediaMetadata.MEDIA_TYPE_NEWS)
+                .build()
+        ).build()
+
+    private fun children(parentId: String): List<MediaItem> = when {
+        parentId == ROOT -> listOf(
+            folder(LATEST, "Tin mới", "${app.news.articles.size} tin"),
+            folder(TOPICS, "Chủ đề", "Công nghệ, xe, game, phim"),
+            folder(QUICK, "Nghe nhanh", "Bản tin 5 tin, cập nhật tin"),
+        )
+        parentId == LATEST -> app.news.articles.take(30).map { articleItem(it) }
+        parentId == TOPICS -> TOPIC_LIST.map { (key, name) -> folder(TOPIC + key, name) }
+        parentId.startsWith(TOPIC) -> {
+            val name = TOPIC_LIST.firstOrNull { TOPIC + it.first == parentId }?.second ?: ""
+            Assistant.topicMatchesStatic("tin về $name", app.news.articles).take(30).map { articleItem(it) }
+        }
+        parentId == QUICK -> listOf(
+            action(BRIEF, "Bản tin 5 tin mới", "Elantra đọc nhanh 5 tiêu đề"),
+            action(REFRESH, "Cập nhật tin mới", "Tải lại tin từ các trang báo"),
+        )
+        else -> emptyList()
+    }.also { lastLists[parentId] = it }
+
+    /** Chữ Elantra sẽ đọc cho một mục. */
+    private fun textFor(item: MediaItem): String {
+        val id = item.mediaId
+        return when {
+            id == BRIEF -> {
+                val list = app.news.articles.shuffled().take(5)
+                if (list.isEmpty()) AppConfig.text("chua_co_tin")
+                else AppConfig.text("tin_mo_dau", "n" to list.size) + " " +
+                    list.mapIndexed { i, a -> "Tin số ${i + 1}, ${a.source}: ${a.title.trimEnd('.')}." }.joinToString(" ")
+            }
+            id == REFRESH -> {
+                app.scope.launch { app.news.refresh() }
+                AppConfig.text("dang_tai_tin")
+            }
+            id.startsWith(ART) -> {
+                val a = app.news.articles.firstOrNull { it.link == id.removePrefix(ART) }
+                if (a == null) item.mediaMetadata.title?.toString().orEmpty()
+                else "${a.title.trimEnd('.')}. ${a.body.ifBlank { a.summary }}"
+            }
+            else -> item.mediaMetadata.title?.toString().orEmpty()
+        }
+    }
+
+    private fun resolve(item: MediaItem): List<MediaItem> {
+        // Tìm bằng giọng nói ("play tin công nghệ on Trợ lý Elantra")
+        val query = item.requestMetadata.searchQuery
+        if (!query.isNullOrBlank()) return search(query)
+        val id = item.mediaId
+        if (id.startsWith(ART)) {
+            val a = app.news.articles.firstOrNull { it.link == id.removePrefix(ART) } ?: return listOf(item)
+            return listOf(articleItem(a))
+        }
+        return children(QUICK).filter { it.mediaId == id }.ifEmpty { listOf(item) }
+    }
+
+    private fun search(query: String): List<MediaItem> {
+        val arts = app.news.articles
+        val hits = Assistant.topicMatchesStatic("tin về $query", arts).ifEmpty {
+            val q = Assistant.fold(query.lowercase())
+            arts.filter { Assistant.fold(it.title.lowercase()).contains(q) }
+        }
+        return (if (hits.isEmpty()) arts.take(5) else hits.take(20)).map { articleItem(it) }
+    }
+
+    private inner class Callback : MediaLibrarySession.Callback {
+        override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?) =
+            Futures.immediateFuture(LibraryResult.ofItem(folder(ROOT, "Trợ lý Elantra"), params))
+
+        override fun onGetChildren(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String,
+            page: Int, pageSize: Int, params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
+            Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(children(parentId)), params))
+
+        override fun onGetItem(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String) =
+            Futures.immediateFuture(LibraryResult.ofItem(resolve(MediaItem.Builder().setMediaId(mediaId).build()).first(), null))
+
+        override fun onSearch(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String, params: LibraryParams?): ListenableFuture<LibraryResult<Void>> {
+            lastSearch = search(query)
+            session.notifySearchResultChanged(browser, query, lastSearch.size, params)
+            return Futures.immediateFuture(LibraryResult.ofVoid())
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String,
+            page: Int, pageSize: Int, params: LibraryParams?,
+        ) = Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(lastSearch.ifEmpty { search(query) }), params))
+
+        override fun onSetMediaItems(
+            mediaSession: MediaSession, controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            // Chọn một tin trong danh sách: phát cả danh sách bắt đầu từ tin đó, đọc xong tự sang tin sau
+            if (mediaItems.size == 1 && mediaItems[0].mediaId.startsWith(ART) && mediaItems[0].requestMetadata.searchQuery.isNullOrBlank()) {
+                val id = mediaItems[0].mediaId
+                val list = lastLists.values.firstOrNull { l -> l.any { it.mediaId == id } }
+                if (list != null) {
+                    val start = list.indexOfFirst { it.mediaId == id }
+                    return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(list, start, 0))
+                }
+            }
+            val resolved = mediaItems.flatMap { resolve(it) }
+            return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(resolved, 0, 0))
+        }
+
+        override fun onAddMediaItems(
+            mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: MutableList<MediaItem>,
+        ): ListenableFuture<MutableList<MediaItem>> = Futures.immediateFuture(mediaItems.flatMap { resolve(it) }.toMutableList())
+    }
+
+    companion object {
+        private const val ROOT = "root"
+        private const val LATEST = "latest"
+        private const val TOPICS = "topics"
+        private const val TOPIC = "topic:"
+        private const val QUICK = "quick"
+        private const val BRIEF = "brief"
+        private const val REFRESH = "refresh"
+        private const val ART = "a:"
+        private const val HINT_BROWSABLE = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"
+        private const val HINT_PLAYABLE = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT"
+        private val TOPIC_LIST = listOf("cong_nghe" to "công nghệ", "xe" to "xe hơi", "game" to "game", "phim" to "phim")
+    }
+}
