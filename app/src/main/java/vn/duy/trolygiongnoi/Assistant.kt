@@ -84,6 +84,10 @@ class Assistant(
             Regex("(em|ban|elantra)?.*(nho|biet) (gi|nhung gi|duoc gi) ve (anh|toi|minh)").containsMatchIn(n) -> recallFacts()
             Regex("(mo|phat|bat|nghe|cho).*(nhac|bai hat)").containsMatchIn(n) -> reply(AppConfig.text("nhac_chua_co"))
             NAVIGATE.containsMatchIn(n) -> navigate(utterance)
+            WHERE.containsMatchIn(n) -> whereAmI(speed = false)
+            SPEED.containsMatchIn(n) -> whereAmI(speed = true)
+            LIST_APPS.containsMatchIn(n) -> listApps()
+            OPEN_APP.find(q) != null && !newsish -> openApp(OPEN_APP.find(q)!!.groupValues.last())
             AppConfig.bool("tra_cuu_mang") && WEATHER.containsMatchIn(n) -> { newsMode = false; webAnswer(utterance, Web.WEATHER) }
             AppConfig.bool("tra_cuu_mang") && TRAFFIC.containsMatchIn(n) -> { newsMode = false; webAnswer(utterance, Web.TRAFFIC) }
             n.contains("cap nhat tin") || n.contains("lam moi tin") || n.contains("tai lai tin") -> refreshNews()
@@ -159,6 +163,40 @@ class Assistant(
                 }
             }
         })
+    }
+
+    // ---------------- GPS & ứng dụng khác ----------------
+
+    private val launcher by lazy { AppLauncher(app) }
+
+    private fun whereAmI(speed: Boolean) {
+        speaker.begin(streaming = true)
+        onText("…")
+        job = scope.launch {
+            val loc = tools.gpsFix()
+            val text = if (loc == null) AppConfig.fill("Dạ, {xung} chưa lấy được vị trí. {goi} kiểm tra giúp {xung} đã bật GPS và cho app quyền vị trí chưa ạ.")
+            else if (speed) {
+                val kmh = if (loc.hasSpeed()) Math.round(loc.speed * 3.6) else null
+                if (kmh == null) AppConfig.fill("Dạ, GPS chưa đo được tốc độ, {goi} đợi xe chạy thêm chút nha.")
+                else AppConfig.fill("Dạ, xe đang chạy khoảng $kmh ki lô mét một giờ ạ.") +
+                    if (kmh > 100) AppConfig.fill(" {goi} chạy chậm lại chút cho an toàn nha.") else ""
+            } else AppConfig.fill("Dạ, {goi} đang ở khu vực ${tools.placeName(loc)} ạ.")
+            onText(text); speaker.append(text); speaker.endStream()
+        }
+    }
+
+    private fun listApps() {
+        val apps = launcher.installed()
+        reply(AppConfig.fill("Dạ, máy có ${apps.size} ứng dụng, ví dụ: ") +
+            apps.take(15).joinToString(", ") { it.label } + AppConfig.fill(". {goi} muốn mở app nào thì nói: mở, rồi tên app ạ."))
+    }
+
+    private fun openApp(name: String) {
+        val clean = name.trim().trimEnd('.', '!', '?').removePrefix("ứng dụng ").removePrefix("app ").trim()
+        val app0 = launcher.find(clean)
+        if (app0 == null) { askLlm("Mở $clean", withNews = false); return }
+        val ok = launcher.launch(app0)
+        reply(if (ok) AppConfig.fill("Dạ, {xung} mở ${app0.label} cho {goi} rồi ạ.") else AppConfig.fill("Dạ, {xung} chưa mở được ${app0.label} ạ."))
     }
 
     /** "Chỉ đường tới Vũng Tàu" / "mở bản đồ": mở Google Maps (có lớp giao thông trực tiếp). */
@@ -445,6 +483,10 @@ class Assistant(
 
     companion object {
         private const val POOL = 40
+        private val WHERE = Regex("(anh|toi|minh|xe|chung ta) (dang )?o (dau|khu vuc nao|cho nao)|vi tri (hien tai|cua anh|bay gio)|day la (dau|cho nao)")
+        private val SPEED = Regex("(toc do|chay (bao nhieu|nhanh)|bao nhieu (km|ki lo met)|dang chay may)")
+        private val LIST_APPS = Regex("(danh sach|nhung|co cac|co nhung) (ung dung|app)")
+        internal val OPEN_APP = Regex("^(?:hãy |em )?(?:mở|bật|chạy|khởi động|vào)\\s+(?:ứng dụng |app )?(.{2,40})$")
         internal val WEATHER = Regex("thoi tiet|troi (co )?mua|co mua (khong|ko)|mua khong|nhiet do|bao nhieu do|du bao|nang nong|troi (nang|lanh|nong)")
         internal val TRAFFIC = Regex("giao thong|ket xe|ket duong|tac duong|un tac|tac nghen|tai nan|ngap (nuoc|duong)|duong .*(the nao|ra sao|thong thoang|dong khong|co ket)|cao toc .*(the nao|ra sao)")
         internal val LIVE = Regex("gia (xang|dau|vang|usd|do la|bac|bitcoin|ca phe|tieu)|ty gia|ket qua (tran|xo so|bong da)|lich thi dau|ai thang|ti so|ty so|(hom nay|bay gio|hien nay|luc nay).*(gia|bao nhieu|ket qua|dien ra|xay ra|mo cua|dong cua)|tra (cuu|tren mang|google)|tim (tren mang|giup)")

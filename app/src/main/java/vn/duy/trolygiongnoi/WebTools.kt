@@ -60,6 +60,19 @@ class WebTools(private val context: Context) {
             .maxByOrNull { it.time }
     }
 
+    /** Lấy vị trí GPS chính xác (có tốc độ). */
+    @SuppressLint("MissingPermission")
+    suspend fun gpsFix(timeoutMs: Long = 8_000): Location? {
+        if (!hasLocationPermission()) return null
+        val lm = context.getSystemService(LocationManager::class.java) ?: return null
+        if (!runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) return currentLocation()
+        return withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine<Location?> { cont ->
+                lm.getCurrentLocation(LocationManager.GPS_PROVIDER, null, context.mainExecutor) { loc -> if (cont.isActive) cont.resume(loc) }
+            }
+        } ?: currentLocation()
+    }
+
     @Suppress("DEPRECATION")
     suspend fun placeName(loc: Location): String = withContext(Dispatchers.IO) {
         runCatching {

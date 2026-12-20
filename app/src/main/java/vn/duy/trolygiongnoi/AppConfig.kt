@@ -97,6 +97,8 @@ object AppConfig {
             "Hợp khi lái xe: trả lời xong {ten} tự bật micro nghe tiếp, không cần bấm"),
         Field("chon_tin_theo_so_thich", G_FEAT, "Để Gemma E2B chọn tin theo sở thích", "true", Type.BOOL,
             "Tắt thì đọc các tin mới nhất theo thứ tự thời gian"),
+        Field("hien_tieu_hao", G_FEAT, "Hiện mức tiêu hao phần cứng (CPU, GPU, RAM, watt, mạng)", "false", Type.BOOL,
+            "Một dòng chữ nhỏ phía trên màn hình chính để thử app. Mạng = dữ liệu app đã dùng từ lúc mở"),
         Field("goi_bang_giong", G_FEAT, "Gọi bằng giọng nói: “{ten} ơi”, “Này {ten}”, “Wake up {ten}”", "true", Type.BOOL,
             "Nghe từ khoá ngay trong máy, kể cả khi app chạy nền. Nói “Stop {ten}” hoặc “{ten} tắt” để huỷ khi gọi nhầm"),
         Field("chi_giong_chu", G_FEAT, "Chỉ giọng chủ nhà mới gọi được (cần Huấn luyện giọng nói)", "true", Type.BOOL),

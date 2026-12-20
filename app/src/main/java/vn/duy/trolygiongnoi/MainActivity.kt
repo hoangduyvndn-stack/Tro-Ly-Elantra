@@ -96,14 +96,35 @@ class MainActivity : Activity(), Speaker.Listener {
         assistant.say(AppConfig.text("chao_len_xe"))
     }
 
+    private var hudJob: Job? = null
+    private val monitor by lazy { HardwareMonitor(applicationContext) }
+
+    /** Dòng theo dõi phần cứng nhỏ phía trên (bật trong Cấu hình). */
+    private fun startHud() {
+        val hud = findViewById<TextView>(R.id.txtHud)
+        hudJob?.cancel()
+        if (!AppConfig.bool("hien_tieu_hao")) { hud.visibility = View.GONE; return }
+        hud.visibility = View.VISIBLE
+        hudJob = scope.launch {
+            while (isActive) {
+                val line = kotlinx.coroutines.withContext(Dispatchers.IO) { monitor.sample() }
+                val ai = if (app.butler === app.llmSmart) "AI E4B" else "AI E2B"
+                hud.text = "$line · $ai"
+                delay(1000)
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        startHud()
         foreground = this
         isResumedNow = true
         applyUiTexts()
     }
 
     override fun onPause() {
+        hudJob?.cancel()
         if (foreground === this) foreground = null
         isResumedNow = false
         super.onPause()

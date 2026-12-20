@@ -1,8 +1,8 @@
 {
-  "versionCode": 8,
-  "versionName": "0.8.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.8.0.apk",
-  "notes": "Gọi rảnh tay: nói \"Elantra ơi\", \"Này Elantra\", \"Wake up Elantra\" để gọi; \"Stop Elantra\" hoặc \"Elantra tắt\" để huỷ. Thêm mục Huấn luyện giọng nói trong Cấu hình để chỉ giọng anh mới gọi được.",
+  "versionCode": 9,
+  "versionName": "0.9.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.9.0.apk",
+  "notes": "Thêm dòng theo dõi tiêu hao (CPU, GPU, RAM, watt, nhiệt, dữ liệu mạng) bật trong Cấu hình. Hỏi \"anh đang ở đâu\", \"xe đang chạy bao nhiêu\". Mở ứng dụng khác bằng giọng nói: \"mở YouTube\".",
   "sources": [
     "https://vnexpress.net/rss/tin-moi-nhat.rss",
     "https://tuoitre.vn/rss/tin-moi-nhat.rss",
