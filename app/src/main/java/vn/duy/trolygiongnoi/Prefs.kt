@@ -1,0 +1,47 @@
+package vn.duy.trolygiongnoi
+
+import android.content.Context
+import org.json.JSONArray
+
+class Prefs(context: Context) {
+    private val sp = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    var sources: List<String>
+        get() {
+            val raw = sp.getString(KEY_SOURCES, null) ?: return RemoteConfig.sources ?: DEFAULT_SOURCES
+            val arr = JSONArray(raw)
+            return List(arr.length()) { arr.getString(it) }
+        }
+        set(value) = sp.edit().putString(KEY_SOURCES, JSONArray(value).toString()).apply()
+
+    var configUrl: String
+        get() = sp.getString("config_url", null) ?: BuildConfig.CONFIG_URL
+        set(value) = sp.edit().putString("config_url", value.trim()).apply()
+
+    fun resetSources() = sp.edit().remove(KEY_SOURCES).apply()
+
+    var voiceName: String?
+        get() = sp.getString("voice", null)
+        set(value) = sp.edit().putString("voice", value).apply()
+
+    /** Tốc độ đọc: 0..15 tương ứng 0.5x .. 2.0x, mặc định 5 = 1.0x */
+    var rateStep: Int
+        get() = sp.getInt("rate", 5)
+        set(value) = sp.edit().putInt("rate", value).apply()
+
+    val speechRate: Float get() = 0.5f + rateStep * 0.1f
+
+    var downloadId: Long
+        get() = sp.getLong("dl_id", -1L)
+        set(value) = sp.edit().putLong("dl_id", value).apply()
+
+    companion object {
+        private const val KEY_SOURCES = "sources"
+        val DEFAULT_SOURCES = listOf(
+            "https://vnexpress.net/rss/tin-moi-nhat.rss",
+            "https://tuoitre.vn/rss/tin-moi-nhat.rss",
+            "https://thanhnien.vn/rss/home.rss",
+            "https://dantri.com.vn/rss/home.rss",
+        )
+    }
+}

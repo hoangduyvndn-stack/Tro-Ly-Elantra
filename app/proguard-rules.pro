@@ -1,0 +1,11 @@
+-keep class com.google.ai.edge.** { *; }
+-keep class com.google.gson.** { *; }
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-dontwarn com.google.ai.edge.**
+-dontwarn org.jspecify.**
+-dontwarn javax.annotation.**
+-dontwarn kotlin.reflect.jvm.internal.**
+-keep class kotlin.Metadata { *; }
+-keep class kotlin.reflect.** { *; }
+-keep class org.jsoup.** { *; }
+-dontwarn org.jsoup.**

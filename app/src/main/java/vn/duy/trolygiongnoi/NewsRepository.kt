@@ -1,0 +1,287 @@
+package vn.duy.trolygiongnoi
+
+import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import org.jsoup.parser.Parser
+import java.io.File
+import java.net.URI
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+data class Article(
+    val title: String,
+    val link: String,
+    val source: String,
+    val time: Long,
+    val summary: String,
+    val body: String,
+) {
+    fun toJson() = JSONObject().put("t", title).put("l", link).put("s", source)
+        .put("time", time).put("sum", summary).put("b", body)
+
+    companion object {
+        fun fromJson(o: JSONObject) = Article(
+            o.getString("t"), o.getString("l"), o.getString("s"),
+            o.optLong("time"), o.optString("sum"), o.optString("b"),
+        )
+    }
+}
+
+/**
+ * Lấy tin mới từ các "trang truy cập" (RSS hoặc trang chủ báo), tải nội dung bài,
+ * lọc bỏ quảng cáo / tin tài trợ, lưu vào bộ nhớ máy.
+ */
+class NewsRepository(private val context: Context, private val prefs: Prefs) {
+
+    sealed class Status {
+        data object Idle : Status()
+        data class Loading(val done: Int, val total: Int) : Status()
+        data class Ready(val count: Int, val at: Long) : Status()
+        data class Error(val message: String) : Status()
+    }
+
+    private val cacheFile = File(context.filesDir, "news.json")
+    private val mutex = Mutex()
+
+    @Volatile var articles: List<Article> = emptyList(); private set
+    private val _status = MutableStateFlow<Status>(Status.Idle)
+    val status: StateFlow<Status> = _status
+
+    suspend fun loadCache() = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!cacheFile.exists()) return@runCatching
+            val arr = JSONArray(cacheFile.readText())
+            articles = List(arr.length()) { Article.fromJson(arr.getJSONObject(it)) }
+            _status.value = Status.Ready(articles.size, cacheFile.lastModified())
+        }
+    }
+
+    suspend fun refresh() = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            val sources = prefs.sources
+            if (sources.isEmpty()) {
+                _status.value = Status.Error("Chưa có trang truy cập nào"); return@withContext
+            }
+            _status.value = Status.Loading(0, sources.size)
+            // 1) Lấy danh sách bài từ từng nguồn
+            val items = coroutineScope {
+                sources.map { src -> async { runCatching { listItems(src) }.onFailure { Log.w(TAG, "src $src", it) }.getOrDefault(emptyList()) } }
+                    .awaitAll()
+            }
+            // Xen kẽ các nguồn để tin không bị dồn một báo
+            val merged = interleave(items).distinctBy { normalizeTitle(it.title) }.take(MAX_TOTAL)
+            // 2) Tải nội dung từng bài (song song có giới hạn)
+            val sem = Semaphore(4)
+            var done = 0
+            val full = coroutineScope {
+                merged.map { item ->
+                    async {
+                        sem.withPermit {
+                            val body = runCatching { fetchBody(item.link) }.getOrDefault("")
+                            synchronized(this@NewsRepository) { done++ }
+                            _status.value = Status.Loading(done, merged.size)
+                            item.copy(body = body.ifBlank { item.summary })
+                        }
+                    }
+                }.awaitAll()
+            }.filter { it.body.isNotBlank() || it.title.isNotBlank() }
+                .sortedByDescending { it.time }
+
+            if (full.isEmpty()) {
+                _status.value = Status.Error("Không lấy được tin (kiểm tra mạng hoặc link)")
+                return@withContext
+            }
+            articles = full
+            runCatching { cacheFile.writeText(JSONArray(full.map { it.toJson() }).toString()) }
+            _status.value = Status.Ready(full.size, System.currentTimeMillis())
+        }
+    }
+
+    // ------------------------------------------------------------------
+
+    private fun interleave(lists: List<List<Article>>): List<Article> {
+        val out = mutableListOf<Article>()
+        val max = lists.maxOfOrNull { it.size } ?: 0
+        for (i in 0 until max) for (l in lists) if (i < l.size) out += l[i]
+        return out
+    }
+
+    private fun get(url: String) = Jsoup.connect(url)
+        .userAgent(UA)
+        .timeout(15_000)
+        .followRedirects(true)
+        .ignoreContentType(true)
+        .maxBodySize(5 * 1024 * 1024)
+        .execute()
+
+    private fun listItems(url: String): List<Article> {
+        val res = get(url)
+        val body = res.body()
+        val type = res.contentType().orEmpty()
+        val head = body.take(600).lowercase()
+        return if (type.contains("xml") || head.contains("<rss") || head.contains("<feed")) {
+            parseFeed(body, url)
+        } else {
+            val doc = Jsoup.parse(body, res.url().toString())
+            val rss = doc.select("link[type=application/rss+xml], link[type=application/atom+xml]")
+                .firstOrNull()?.absUrl("href")
+            if (!rss.isNullOrBlank()) {
+                runCatching { parseFeed(get(rss).body(), rss) }.getOrNull()?.takeIf { it.isNotEmpty() }
+                    ?: scrapeHome(doc)
+            } else scrapeHome(doc)
+        }
+    }
+
+    private fun parseFeed(xml: String, url: String): List<Article> {
+        val doc = Jsoup.parse(xml, url, Parser.xmlParser())
+        val source = sourceName(url)
+        val entries = doc.select("item").ifEmpty { doc.select("entry") }
+        return entries.mapNotNull { e ->
+            val title = clean(e.selectFirst("title")?.text().orEmpty())
+            val link = e.selectFirst("link")?.let { l -> l.text().ifBlank { l.attr("href") } }?.trim().orEmpty()
+            if (title.length < 8 || link.isBlank() || isAd(title, link)) return@mapNotNull null
+            val descHtml = e.selectFirst("description, summary, content")?.text().orEmpty()
+            val summary = clean(Jsoup.parse(descHtml).text())
+            val date = e.selectFirst("pubDate, published, updated, dc|date")?.text().orEmpty()
+            Article(title, link, source, parseDate(date), summary, "")
+        }.take(PER_SOURCE)
+    }
+
+    /** Trang chủ không có RSS: lấy các link bài viết có tiêu đề dài. */
+    private fun scrapeHome(doc: Document): List<Article> {
+        val host = runCatching { URI(doc.location()).host }.getOrNull().orEmpty()
+        val source = sourceName(doc.location())
+        val now = System.currentTimeMillis()
+        return doc.select("h1 a[href], h2 a[href], h3 a[href], a[href][title]")
+            .asSequence()
+            .mapNotNull { a ->
+                val href = a.absUrl("href")
+                val title = clean(a.attr("title").ifBlank { a.text() })
+                val h = runCatching { URI(href).host }.getOrNull().orEmpty()
+                if (title.split(' ').size < 6 || !h.endsWith(host.removePrefix("www.")) || isAd(title, href)) null
+                else if (!Regex("""\.(html?|htm)$|-\d{5,}|/\d{4}/""").containsMatchIn(href)) null
+                else Article(title, href, source, now, "", "")
+            }
+            .distinctBy { it.link }
+            .take(PER_SOURCE)
+            .toList()
+    }
+
+    private fun fetchBody(url: String): String {
+        val doc = Jsoup.parse(get(url).body(), url)
+        doc.select(JUNK_TAGS).remove()
+        doc.select("[class~=$JUNK_ATTR], [id~=$JUNK_ATTR]").remove()
+        RemoteConfig.rules.junkSelectors.forEach { sel -> runCatching { doc.select(sel).remove() } }
+        doc.select("[style*=display:none], [hidden], [aria-hidden=true]").remove()
+        val container = (RemoteConfig.rules.articleSelectors + ARTICLE_SELECTORS)
+            .firstNotNullOfOrNull { runCatching { doc.selectFirst(it) }.getOrNull() }
+            ?: bestContainer(doc)
+            ?: return ""
+        val paragraphs = container.select("p").ifEmpty { listOf(container) }
+            .map { clean(it.text()) }
+            .filter { p -> p.length >= 40 && !isAdParagraph(p) }
+        val text = StringBuilder()
+        for (p in paragraphs) {
+            if (text.length + p.length > MAX_BODY) break
+            text.append(p).append('\n')
+        }
+        return text.toString().trim()
+    }
+
+    /** Khối nào có nhiều chữ trong thẻ <p> nhất thì coi là thân bài. */
+    private fun bestContainer(doc: Document): Element? =
+        doc.select("article, main, div, section")
+            .maxByOrNull { el -> el.children().filter { it.tagName() == "p" }.sumOf { it.text().length } }
+
+    private fun isAd(title: String, link: String): Boolean {
+        val t = title.lowercase()
+        val l = link.lowercase()
+        val r = RemoteConfig.rules
+        return (AD_TITLE + r.adTitles).any { t.contains(it) } || (AD_LINK + r.adLinks).any { l.contains(it) }
+    }
+
+    private fun isAdParagraph(p: String): Boolean {
+        val s = p.lowercase()
+        return (AD_PARAGRAPH + RemoteConfig.rules.adParagraphs).any { s.contains(it) } || s.startsWith(">>") || s.startsWith("xem thêm")
+    }
+
+    private fun clean(s: String) = Parser.unescapeEntities(s, false).replace(Regex("\\s+"), " ").trim()
+
+    private fun normalizeTitle(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
+
+    private fun sourceName(url: String): String {
+        val host = runCatching { URI(url).host }.getOrNull().orEmpty().removePrefix("www.")
+        return KNOWN_NAMES.entries.firstOrNull { host.contains(it.key) }?.value
+            ?: host.substringBefore('.').replaceFirstChar { it.uppercase() }
+    }
+
+    private fun parseDate(s: String): Long {
+        if (s.isBlank()) return System.currentTimeMillis()
+        for (f in DATE_FORMATS) {
+            runCatching { return SimpleDateFormat(f, Locale.US).parse(s.trim())!!.time }
+        }
+        return System.currentTimeMillis()
+    }
+
+    companion object {
+        private const val TAG = "News"
+        private const val PER_SOURCE = 12
+        private const val MAX_TOTAL = 40
+        private const val MAX_BODY = 6000
+        private const val UA = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+
+        private const val JUNK_TAGS =
+            "script, style, noscript, iframe, ins, aside, nav, footer, header, form, button, svg, video, audio, figure, figcaption, table.picture, .box-tinlienquan"
+
+        /** Regex lớp/id của khối quảng cáo, tài trợ, tin liên quan, chia sẻ... */
+        private const val JUNK_ATTR =
+            "(?i)(^|[\\s_-])(ads?|adv|advert\\w*|banner\\w*|qc|quangcao|quang-cao|sponsor\\w*|tai-tro|taitro|promo\\w*|related\\w*|lien-quan|tinlienquan|tin-lien-quan|recommend\\w*|social|share\\w*|comment\\w*|newsletter|outbrain|taboola|eclick|admicro|adsbygoogle|google-auto-placed|box-category|readmore|xem-them)([\\s_-]|$)"
+
+        private val ARTICLE_SELECTORS = listOf(
+            "article.fck_detail",              // VnExpress
+            "div.detail-content",              // Tuổi Trẻ, Thanh Niên, Người Lao Động
+            "div.singular-content",            // Dân Trí
+            "div.the-article-body",            // Znews
+            "div.maincontent", "div.content-detail", // Vietnamnet
+            "div.art-body",                    // Lao Động
+            "#article_body",                   // 24h
+            "div.detail__content", "div.article-content", "div.article__body",
+            "div.cms-body", "div.entry-content", "div[itemprop=articleBody]",
+        )
+
+        private val AD_TITLE = listOf("[qc]", "(qc)", "quảng cáo", "tài trợ", "[pr]", "khuyến mãi", "ưu đãi", "giảm giá", "mua ngay")
+        private val AD_LINK = listOf("eclick", "adnet", "admicro", "sponsor", "/ads/", "doubleclick", "/quang-cao", "/pr/")
+        private val AD_PARAGRAPH = listOf(
+            "quảng cáo", "nội dung tài trợ", "bài viết được tài trợ", "đọc thêm", "tin liên quan",
+            "theo dõi chúng tôi", "tải ứng dụng", "liên hệ quảng cáo", "bình luận", "đăng ký nhận tin",
+            "hotline", "ảnh minh họa", "ảnh minh hoạ",
+        )
+        private val KNOWN_NAMES = mapOf(
+            "vnexpress" to "VnExpress", "tuoitre" to "Tuổi Trẻ", "thanhnien" to "Thanh Niên",
+            "dantri" to "Dân Trí", "vietnamnet" to "Vietnamnet", "znews" to "Znews", "zingnews" to "Znews",
+            "nld" to "Người Lao Động", "laodong" to "Lao Động", "24h" to "24h", "vtv" to "VTV",
+            "baomoi" to "Báo Mới", "cafef" to "CafeF", "vov" to "VOV", "nhandan" to "Nhân Dân",
+        )
+        private val DATE_FORMATS = listOf(
+            "EEE, dd MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss Z", "EEE, dd MMM yyyy HH:mm:ss zzz",
+            "EEE, dd MMM yy HH:mm:ss Z", "yyyy-MM-dd'T'HH:mm:ssXXX", "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd HH:mm:ss",
+        )
+    }
+}

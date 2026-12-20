@@ -1,0 +1,206 @@
+package vn.duy.trolygiongnoi
+
+import android.app.DownloadManager
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.util.Log
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.SamplerConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** Chạy Gemma 4 E2B ngay trên máy qua LiteRT-LM. */
+class LlmManager(private val context: Context) {
+
+    sealed class State {
+        data object NoModel : State()
+        data class Downloading(val progress: Float) : State()
+        data object Loading : State()
+        data class Ready(val backend: String) : State()
+        data class Error(val message: String) : State()
+    }
+
+    private val _state = MutableStateFlow<State>(State.NoModel)
+    val state: StateFlow<State> = _state
+
+    private var engine: Engine? = null
+    private var conversation: Conversation? = null
+    private var turns = 0
+    private val lock = Mutex()
+
+    val modelDir: File get() = context.getExternalFilesDir(null) ?: context.filesDir
+    val modelFile: File get() = File(modelDir, MODEL_FILE)
+
+    fun hasModel() = modelFile.exists() && modelFile.length() > 1_000_000_000L
+
+    fun refreshState() {
+        if (_state.value is State.Ready || _state.value is State.Loading) return
+        _state.value = if (hasModel()) State.Loading else State.NoModel
+    }
+
+    suspend fun initialize() = lock.withLock {
+        if (engine != null) return@withLock
+        if (!hasModel()) { _state.value = State.NoModel; return@withLock }
+        _state.value = State.Loading
+        withContext(Dispatchers.IO) {
+            // Ưu tiên GPU (nhanh, ít RAM), nếu lỗi thì chuyển sang CPU.
+            val tries = listOf("GPU" to { Backend.GPU() as Backend }, "CPU" to { Backend.CPU() as Backend })
+            for ((name, backend) in tries) {
+                try {
+                    val e = Engine(
+                        EngineConfig(
+                            modelPath = modelFile.absolutePath,
+                            backend = backend(),
+                            maxNumTokens = 4096,
+                            cacheDir = context.cacheDir.absolutePath,
+                        )
+                    )
+                    e.initialize()
+                    engine = e
+                    conversation = newConversation(e)
+                    _state.value = State.Ready(name)
+                    Log.i(TAG, "Gemma ready on $name")
+                    return@withContext
+                } catch (t: Throwable) {
+                    Log.w(TAG, "init $name failed", t)
+                }
+            }
+            _state.value = State.Error("Không nạp được mô hình. File có thể bị hỏng, hãy tải lại.")
+        }
+    }
+
+    private fun newConversation(e: Engine): Conversation {
+        turns = 0
+        return e.createConversation(
+            ConversationConfig(
+                systemInstruction = Contents.of(SYSTEM_PROMPT),
+                samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = 0.7),
+            )
+        )
+    }
+
+    /** Gửi câu hỏi, trả về từng đoạn chữ khi mô hình sinh ra. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    suspend fun ask(prompt: String, fresh: Boolean = false): Flow<String> {
+        val e = engine ?: throw IllegalStateException("Mô hình chưa sẵn sàng")
+        val conv = lock.withLock {
+            if (fresh || turns >= MAX_TURNS || conversation == null) {
+                conversation?.close()
+                conversation = newConversation(e)
+            }
+            turns++
+            conversation!!
+        }
+        return conv.sendMessageAsync(prompt).map { textOf(it) }.flowOn(Dispatchers.IO)
+    }
+
+    fun cancel() {
+        runCatching { conversation?.cancelProcess() }
+    }
+
+    private fun textOf(m: Message): String =
+        m.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
+
+    // ---------------- Tải mô hình ----------------
+
+    fun startDownload(prefs: Prefs): Long {
+        val dm = context.getSystemService(DownloadManager::class.java)
+        File(modelDir, "$MODEL_FILE.part").delete()
+        val req = DownloadManager.Request(Uri.parse(MODEL_URL))
+            .setTitle("Gemma 4 E2B")
+            .setDescription("Mô hình AI cho Trợ lý Elantra")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+            .setAllowedOverMetered(true)
+            .setDestinationInExternalFilesDir(context, null, "$MODEL_FILE.part")
+        val id = dm.enqueue(req)
+        prefs.downloadId = id
+        _state.value = State.Downloading(0f)
+        return id
+    }
+
+    /** Kiểm tra tiến độ tải. Trả về true khi đã xong (thành công hoặc lỗi). */
+    fun pollDownload(prefs: Prefs): Boolean {
+        val id = prefs.downloadId
+        if (id < 0) return true
+        val dm = context.getSystemService(DownloadManager::class.java)
+        dm.query(DownloadManager.Query().setFilterById(id)).use { c ->
+            if (!c.moveToFirst()) { prefs.downloadId = -1; refreshState(); return true }
+            val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+            val done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+            val total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+            when (status) {
+                DownloadManager.STATUS_SUCCESSFUL -> {
+                    File(modelDir, "$MODEL_FILE.part").renameTo(modelFile)
+                    prefs.downloadId = -1
+                    _state.value = State.Loading
+                    return true
+                }
+                DownloadManager.STATUS_FAILED -> {
+                    prefs.downloadId = -1
+                    _state.value = State.Error("Tải mô hình thất bại, hãy thử lại.")
+                    return true
+                }
+                else -> {
+                    _state.value = State.Downloading(if (total > 0) done.toFloat() / total else 0f)
+                    return false
+                }
+            }
+        }
+    }
+
+    /** Chép file .litertlm người dùng chọn (đã tải sẵn bằng trình duyệt). */
+    suspend fun importModel(uri: Uri, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
+        val total = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+        val tmp = File(modelDir, "$MODEL_FILE.part")
+        context.contentResolver.openInputStream(uri)!!.use { input ->
+            tmp.outputStream().use { out ->
+                val buf = ByteArray(1 shl 20)
+                var copied = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    copied += n
+                    if (total > 0) onProgress(copied.toFloat() / total)
+                }
+            }
+        }
+        tmp.renameTo(modelFile)
+        _state.value = State.Loading
+    }
+
+    companion object {
+        private const val TAG = "Llm"
+        private const val MAX_TURNS = 8
+        const val MODEL_FILE = "gemma-4-E2B-it.litertlm"
+        const val MODEL_URL =
+            "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
+
+        val SYSTEM_PROMPT = """
+            Bạn là "Trợ lý Elantra", trợ lý giọng nói tiếng Việt trên điện thoại của anh Duy.
+            Câu trả lời của bạn sẽ được đọc thành tiếng, vì vậy:
+            - Trả lời bằng tiếng Việt, tự nhiên như đang nói chuyện, xưng "em" và gọi người dùng là "anh".
+            - Ngắn gọn, thường 2 đến 4 câu, trừ khi anh yêu cầu chi tiết.
+            - Không dùng markdown, dấu sao, dấu thăng, gạch đầu dòng, bảng, emoji hay đường link.
+            - Viết số và đơn vị sao cho đọc lên dễ nghe.
+            - Nếu không chắc chắn thì nói thật là không chắc.
+        """.trimIndent()
+    }
+}
