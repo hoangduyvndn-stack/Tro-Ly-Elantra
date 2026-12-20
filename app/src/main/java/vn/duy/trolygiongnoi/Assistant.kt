@@ -105,13 +105,54 @@ class Assistant(
         }
     }
 
-    fun handle(utterance: String) {
+    /** Báo cho màn hình khi Elantra hiểu lại câu bị nghe nhầm (để hiện đúng câu đã hiểu). */
+    var onHeard: ((String) -> Unit)? = null
+
+    /**
+     * Nhận câu nói. Nếu không khớp việc nào (có thể do nói nhanh, nghe nhầm), thử các cách nghe khác của bộ nhận giọng,
+     * rồi nhờ E2B đoán lại câu đúng theo các việc anh hay dùng.
+     */
+    fun handle(utterance: String, alternatives: List<String> = emptyList()) {
         cancel()
+        val webOn = AppConfig.bool("tra_cuu_mang")
+        val route = routeName(utterance, newsMode, webOn)
+        if (route != "llm" || !AppConfig.bool("doan_nghe_nham")) { dispatch(route, utterance); return }
+        // 1) Bộ nhận giọng thường trả về vài cách nghe: cách nào khớp một lệnh rõ ràng thì dùng
+        alternatives.asSequence().drop(1).map { it.trim() }.filter { it.isNotBlank() && it != utterance }
+            .map { it to routeName(it, newsMode, webOn) }.firstOrNull { it.second != "llm" }
+            ?.let { (alt, r) -> onHeard?.invoke(alt); dispatch(r, alt); return }
+        // 2) Nhờ E2B đoán câu bị nghe nhầm (chỉ câu ngắn, để không chậm khi trò chuyện)
+        if (!fastReady || utterance.trim().split(Regex("\\s+")).size > 16) { dispatch(route, utterance); return }
+        job = scope.launch {
+            val fixed = guessMisheard(utterance, alternatives)
+            if (fixed != null) {
+                onHeard?.invoke(fixed)
+                dispatch(routeName(fixed, newsMode, webOn), fixed)
+            } else dispatch(route, utterance)
+        }
+    }
+
+    /** E2B sửa lỗi nghe nhầm / sai chính tả. Trả null nếu câu vốn đã đúng hoặc không chắc. */
+    private suspend fun guessMisheard(utterance: String, alternatives: List<String>): String? = runCatching {
+        val others = alternatives.drop(1).filter { it.isNotBlank() && it != utterance }.take(3)
+        val prompt = buildString {
+            append("Câu nhận dạng giọng nói (người nói giọng miền Trung, có thể nói nhanh nên bị nghe nhầm hoặc sai chính tả): \"")
+            append(utterance).append("\"\n")
+            if (others.isNotEmpty()) append("Các cách nghe khác: ").append(others.joinToString(" | ") { "\"$it\"" }).append("\n")
+            append("Trợ lý này chủ yếu làm các việc: ").append(DOMAIN_TASKS).append("\n")
+            append("Nếu câu có từ bị nghe nhầm, viết lại câu đúng nhất mà người nói muốn nói, giữ nguyên ý, không thêm ý mới. ")
+            append("Nếu câu đã rõ nghĩa và đúng thì trả GIU. Trả về đúng một dòng: SUA: <câu đã sửa> hoặc GIU")
+        }
+        val out = withTimeoutOrNull(5_000) { app.fast.oneShot(FAST_SYSTEM, prompt, maxTokens = 60) } ?: return null
+        cleanFix(out, utterance)
+    }.getOrNull()
+
+    private fun dispatch(route: String, utterance: String) {
         val q = utterance.trim().lowercase()
         val n = fold(q)
         val nn = newsNeutral(n)
         val num = articleNumber(q)
-        when (routeName(utterance, newsMode, AppConfig.bool("tra_cuu_mang"))) {
+        when (route) {
             "stop" -> newsMode = false // đã dừng đọc ở cancel()
             "remember" -> rememberFact(REMEMBER.find(q)!!.groupValues.last())
             "forget" -> forgetFact(FORGET.find(n)!!.groupValues[1])
@@ -602,6 +643,20 @@ class Assistant(
 
     companion object {
         private const val POOL = 40
+        /** Các việc anh hay dùng, để E2B đoán câu bị nghe nhầm cho đúng ngữ cảnh. */
+        private const val DOMAIN_TASKS = "đọc tin tức (đọc tin mới, tìm tin khác, tin về chủ đề công nghệ/xe hơi/game/phim, đọc bài số mấy, " +
+            "tóm tắt bài, cập nhật lại tin), dừng đọc, thời tiết, giao thông, chỉ đường tới nơi nào, anh đang ở đâu, xe chạy bao nhiêu, " +
+            "mở ứng dụng, giá xăng/giá vàng, hỏi về xe Elantra (áp suất lốp, bảo dưỡng, đèn báo), ghi nhớ lời dặn, trò chuyện thường ngày"
+
+        /** Lấy câu đã sửa từ trả lời của E2B; null nếu GIU, rỗng, hoặc không khác câu gốc. */
+        internal fun cleanFix(out: String, utterance: String): String? {
+            val line = Regex("(?i)SUA:\\s*(.+)").find(out)?.groupValues?.get(1)?.trim()?.trim('"', '“', '”', '.', ' ')
+                ?: return null
+            if (line.length < 3 || line.length > utterance.length * 2 + 20) return null
+            val a = fold(line.lowercase()).replace(Regex("[^a-z0-9 ]"), "").trim()
+            val b = fold(utterance.lowercase()).replace(Regex("[^a-z0-9 ]"), "").trim()
+            return line.takeIf { a != b }
+        }
         private const val MAX_WEB_CHARS = 3500
         private val WHERE = Regex("^(?:.*\\b)?(anh|toi|minh|xe|chung ta) (dang )?o (dau|khu vuc nao|cho nao)( (vay|the|roi|day|em|a))*$|vi tri (hien tai|cua anh|cua xe|bay gio)|^(day|cho nay) la (dau|cho nao)")
         // Chỉ tốc độ xe lúc này (không bắt nhầm "từ Đà Nẵng đến Huế bao nhiêu km")

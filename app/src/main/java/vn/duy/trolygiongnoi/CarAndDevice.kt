@@ -111,14 +111,16 @@ class ThermalGuard(private val app: App) {
 
     fun start() {
         val pm = app.getSystemService(PowerManager::class.java)
-        thermalStatus = pm.currentThermalStatus
-        pm.addThermalStatusListener(app.mainExecutor) { s -> thermalStatus = s; evaluate() }
-        app.registerReceiver(object : BroadcastReceiver() {
+        runCatching {
+            thermalStatus = pm.currentThermalStatus
+            pm.addThermalStatusListener(app.mainExecutor) { s -> thermalStatus = s; evaluate() }
+        }
+        runCatching { app.registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
                 batteryTemp = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
                 evaluate()
             }
-        }, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }
     }
 
     private fun evaluate() {

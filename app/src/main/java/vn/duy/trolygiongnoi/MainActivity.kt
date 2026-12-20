@@ -171,6 +171,7 @@ class MainActivity : Activity(), Speaker.Listener {
         )
 
         assistant = Assistant(app, scope) { text -> showConversation(text) }
+        assistant.onHeard = { fixed -> runOnUiThread { userLine = "$fixed  (${AppConfig.fill("{xung}")} hiểu lại)"; showConversation("…") } }
         app.speaker.listener = this
 
         btnMic.setOnClickListener { if (listening) stopListening() else startListening() }
@@ -379,7 +380,7 @@ class MainActivity : Activity(), Speaker.Listener {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "vi-VN")
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             .apply {
                 if (android.os.Build.VERSION.SDK_INT >= 33) {
                     putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(VoiceTraining.COMMANDS + listOf(AppConfig.raw("ten"))))
@@ -434,7 +435,8 @@ class MainActivity : Activity(), Speaker.Listener {
         override fun onResults(results: Bundle?) {
             setListening(false)
             btnMic.scaleX = 1f; btnMic.scaleY = 1f
-            val raw = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            val all = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+            val raw = all.firstOrNull().orEmpty()
             var text = app.voice.correct(raw)
             txtHint.text = AppConfig.text("ui_goi_y")
             // Câu bắt đầu bằng tên (Google hay viết "Elantra" thành "anh lên cha"...): bỏ tên, giữ phần lệnh
@@ -447,7 +449,7 @@ class MainActivity : Activity(), Speaker.Listener {
             if (Assistant.isStop(text)) { stopSession(); return }
             userLine = text
             controls.visibility = View.VISIBLE
-            assistant.handle(text)
+            assistant.handle(text, all.map { app.voice.correct(it) })
         }
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }

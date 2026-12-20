@@ -1,0 +1,76 @@
+package vn.duy.trolygiongnoi
+
+import android.content.ComponentName
+import androidx.media3.session.MediaBrowser
+import androidx.media3.session.SessionToken
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import android.os.Looper
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class AutoMediaServiceTest {
+    private fun <T> com.google.common.util.concurrent.ListenableFuture<T>.await(): T {
+        repeat(200) { if (isDone) return get(); shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
+        return get(1, TimeUnit.SECONDS)
+    }
+
+    @Test fun browseTree() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val cn = ComponentName(ctx, AutoMediaService::class.java)
+        val svc = org.robolectric.Robolectric.buildService(AutoMediaService::class.java,
+            android.content.Intent(androidx.media3.session.MediaLibraryService.SERVICE_INTERFACE).setComponent(cn)).create()
+        val binder = svc.get().onBind(android.content.Intent(androidx.media3.session.MediaLibraryService.SERVICE_INTERFACE).setComponent(cn))
+        shadowOf(ctx as android.app.Application).setComponentNameAndServiceForBindServiceForIntent(
+            android.content.Intent(androidx.media3.session.MediaLibraryService.SERVICE_INTERFACE).setClassName(ctx.packageName, cn.className), cn, binder)
+        shadowOf(ctx).setComponentNameAndServiceForBindService(cn, binder)
+        val token = SessionToken(ctx, cn)
+        val browser = MediaBrowser.Builder(ctx, token).buildAsync().await()
+        val root = browser.getLibraryRoot(null).await()
+        assertTrue("root ok: ${root.resultCode}", root.resultCode == 0)
+        val kids = browser.getChildren(root.value!!.mediaId, 0, 100, null).await()
+        assertEquals(3, kids.value!!.size)
+        val quick = browser.getChildren("quick", 0, 100, null).await()
+        assertEquals(2, quick.value!!.size)
+        browser.setMediaItem(quick.value!![0]); browser.prepare(); browser.play()
+        shadowOf(Looper.getMainLooper()).idle()
+        browser.release()
+    }
+}
+
+/** Android Auto dùng giao thức cũ MediaBrowserService: thử đúng đường đó. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class AutoLegacyBrowserTest {
+    @Test fun legacyBrowse() {
+        val ctx = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val cn = ComponentName(ctx, AutoMediaService::class.java)
+        val intent = android.content.Intent(android.service.media.MediaBrowserService.SERVICE_INTERFACE).setComponent(cn)
+        val svc = org.robolectric.Robolectric.buildService(AutoMediaService::class.java, intent).create()
+        val binder = svc.get().onBind(intent)
+        org.junit.Assert.assertNotNull("binder", binder)
+        shadowOf(ctx).setComponentNameAndServiceForBindService(cn, binder)
+        var connected = false; var failed = false; var kids: List<android.media.browse.MediaBrowser.MediaItem>? = null
+        val hints = android.os.Bundle().apply { putBoolean("android.service.media.extra.RECENT", false) }
+        lateinit var b: android.media.browse.MediaBrowser
+        b = android.media.browse.MediaBrowser(ctx, cn, object : android.media.browse.MediaBrowser.ConnectionCallback() {
+            override fun onConnected() { connected = true
+                b.subscribe(b.root, object : android.media.browse.MediaBrowser.SubscriptionCallback() {
+                    override fun onChildrenLoaded(p: String, c: MutableList<android.media.browse.MediaBrowser.MediaItem>) { kids = c }
+                }) }
+            override fun onConnectionFailed() { failed = true }
+        }, hints)
+        b.connect()
+        repeat(300) { if (kids != null || failed) return@repeat; shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
+        assertTrue("failed=$failed connected=$connected", connected)
+        assertEquals(3, kids?.size)
+        b.disconnect()
+    }
+}

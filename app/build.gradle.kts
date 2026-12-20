@@ -6,6 +6,13 @@ plugins {
 }
 
 android {
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+            it.systemProperty("robolectric.dependency.repo.id", "gmirror")
+        }
+    }
     namespace = "vn.duy.trolygiongnoi"
     compileSdk = 36
 
@@ -13,8 +20,8 @@ android {
         applicationId = "vn.duy.trolygiongnoi"
         minSdk = 31
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.14.0"
+        versionCode = 16
+        versionName = "0.14.1"
         buildConfigField("String", "CONFIG_URL", "\"https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/main/config.json\"")
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -67,4 +74,8 @@ dependencies {
     // Android Auto: app loại media, Elantra đọc tin qua màn hình xe
     implementation("androidx.media3:media3-session:1.10.0")
 }
-dependencies { testImplementation("junit:junit:4.13.2") }
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16")
+    testImplementation("androidx.test:core:1.6.1")
+}

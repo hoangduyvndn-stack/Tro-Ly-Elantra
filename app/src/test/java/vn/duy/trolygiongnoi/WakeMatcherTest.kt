@@ -122,3 +122,12 @@ class NewsRouteTest {
         assertEquals("next", Assistant.routeName("tin tiếp theo", newsMode = true))
     }
 }
+
+class MisheardTest {
+    @org.junit.Test fun parsesFix() {
+        org.junit.Assert.assertEquals("đọc tin về xe hơi", Assistant.cleanFix("SUA: đọc tin về xe hơi", "đọc tin dề xe hơi"))
+        org.junit.Assert.assertNull(Assistant.cleanFix("GIU", "thời tiết hôm nay"))
+        org.junit.Assert.assertNull(Assistant.cleanFix("SUA: Thời tiết hôm nay.", "thời tiết hôm nay"))
+        org.junit.Assert.assertEquals("topic", Assistant.routeName("đọc tin về xe hơi"))
+    }
+}

@@ -71,7 +71,7 @@ class App : Application() {
         // câu trợ lý đang/vừa đọc (gồm cả câu trước đó, vì nhận dạng chạy trễ vài giây)
         wake.speechProbe = { speaker.recentSpeech(12_000).ifBlank { null } }
         wake.speakingProbe = { speaker.state == Speaker.State.PLAYING }
-        NetworkWatcher(this).start()
+        runCatching { NetworkWatcher(this).start() }
     }
 
     companion object {

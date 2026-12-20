@@ -1,8 +1,8 @@
 {
-  "versionCode": 15,
-  "versionName": "0.14.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.14.0.apk",
-  "notes": "Có mặt trên Android Auto: duyệt tin mới, theo chủ đề, nghe bản tin nhanh ngay trên màn hình xe.",
+  "versionCode": 16,
+  "versionName": "0.14.1",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.14.1.apk",
+  "notes": "Sửa lỗi Android Auto báo \"không hoạt động\"; AI đoán lại câu khi nghe nhầm (nói nhanh, sai chính tả).",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",

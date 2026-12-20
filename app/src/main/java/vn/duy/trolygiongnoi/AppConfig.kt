@@ -75,6 +75,7 @@ object AppConfig {
         Field("chi_giong_chu", G_VOICE, "Chỉ giọng chủ nhà mới gọi được", "true", Type.BOOL),
         Field("do_nghiem_giong", G_VOICE, "Độ nghiêm khi nhận giọng (1–10)", "5", Type.NUMBER,
             "Cao = người khác khó gọi nhầm, nhưng đôi khi phải gọi lại"),
+        Field("doan_nghe_nham", G_VOICE, "AI đoán lại khi nghe nhầm (nói nhanh, sai chính tả)", "true", Type.BOOL),
         Field("ranh_tay", G_VOICE, "Rảnh tay: trả lời xong tự nghe tiếp", "false", Type.BOOL),
 
         // ---- Trên xe ----
