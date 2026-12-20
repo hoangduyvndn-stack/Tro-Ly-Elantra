@@ -127,6 +127,13 @@ class AutoMediaService : MediaLibraryService() {
         }
     }
 
+    /** Tìm lại một mục theo id (thư mục, nút, hay bài báo). */
+    private fun itemFor(id: String): MediaItem? = when {
+        id == ROOT -> folder(ROOT, "Trợ lý Elantra")
+        id.startsWith(ART) -> app.news.articles.firstOrNull { it.link == id.removePrefix(ART) }?.let { articleItem(it) }
+        else -> (children(ROOT) + children(TOPICS) + children(QUICK)).firstOrNull { it.mediaId == id }
+    }
+
     private fun resolve(item: MediaItem): List<MediaItem> {
         // Tìm bằng giọng nói ("play tin công nghệ on Trợ lý Elantra")
         val query = item.requestMetadata.searchQuery
@@ -136,7 +143,7 @@ class AutoMediaService : MediaLibraryService() {
             val a = app.news.articles.firstOrNull { it.link == id.removePrefix(ART) } ?: return listOf(item)
             return listOf(articleItem(a))
         }
-        return children(QUICK).filter { it.mediaId == id }.ifEmpty { listOf(item) }
+        return children(QUICK).filter { it.mediaId == id }.ifEmpty { listOfNotNull(itemFor(id)?.takeIf { it.mediaMetadata.isPlayable == true }) }
     }
 
     private fun search(query: String): List<MediaItem> {
@@ -158,8 +165,13 @@ class AutoMediaService : MediaLibraryService() {
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
             Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(children(parentId)), params))
 
-        override fun onGetItem(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String) =
-            Futures.immediateFuture(LibraryResult.ofItem(resolve(MediaItem.Builder().setMediaId(mediaId).build()).first(), null))
+        override fun onGetItem(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String): ListenableFuture<LibraryResult<MediaItem>> {
+            // Android Auto hỏi lại từng mục theo id: phải trả mục có đủ thông tin (có duyệt được hay không), nếu không media3 sẽ làm sập app
+            val item = runCatching { itemFor(mediaId) }.getOrNull()
+            return Futures.immediateFuture(
+                if (item != null) LibraryResult.ofItem(item, null) else LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE)
+            )
+        }
 
         override fun onSearch(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, query: String, params: LibraryParams?): ListenableFuture<LibraryResult<Void>> {
             lastSearch = search(query)

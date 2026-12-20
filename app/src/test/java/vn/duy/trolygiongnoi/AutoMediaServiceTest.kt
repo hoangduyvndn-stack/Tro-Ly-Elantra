@@ -37,6 +37,10 @@ class AutoMediaServiceTest {
         assertTrue("root ok: ${root.resultCode}", root.resultCode == 0)
         val kids = browser.getChildren(root.value!!.mediaId, 0, 100, null).await()
         assertEquals(3, kids.value!!.size)
+        for (id in listOf("root", "latest", "topics", "quick", "brief", "topic:xe", "khong-co", "a:http://x")) {
+            val r = browser.getItem(id).await()
+            if (r.resultCode == 0) assertTrue(id, r.value!!.mediaMetadata.isBrowsable != null && r.value!!.mediaMetadata.isPlayable != null)
+        }
         val quick = browser.getChildren("quick", 0, 100, null).await()
         assertEquals(2, quick.value!!.size)
         browser.setMediaItem(quick.value!![0]); browser.prepare(); browser.play()
@@ -71,6 +75,15 @@ class AutoLegacyBrowserTest {
         repeat(300) { if (kids != null || failed) return@repeat; shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
         assertTrue("failed=$failed connected=$connected", connected)
         assertEquals(3, kids?.size)
+        // Android Auto hỏi lại từng mục (lần trước app sập ở đây)
+        for (id in listOf("root", "quick", "brief", "khong-co")) {
+            var done = false
+            b.getItem(id, object : android.media.browse.MediaBrowser.ItemCallback() {
+                override fun onItemLoaded(item: android.media.browse.MediaBrowser.MediaItem?) { done = true }
+                override fun onError(itemId: String) { done = true }
+            })
+            repeat(200) { if (done) return@repeat; shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(5) }
+        }
         b.disconnect()
     }
 }
