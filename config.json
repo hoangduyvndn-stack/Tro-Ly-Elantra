@@ -1,8 +1,8 @@
 {
-  "versionCode": 11,
-  "versionName": "0.11.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.11.0.apk",
-  "notes": "Gọi Elantra bằng bộ nghe tiếng Việt, ngắt lời khi đang đọc, sửa tin Autopro và chọn tin theo chủ đề.",
+  "versionCode": 12,
+  "versionName": "0.11.1",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.11.1.apk",
+  "notes": "Nói dừng lại là dừng, bỏ tên tác giả và giờ đăng, hiểu lời dặn, câu hỏi thường không bị hiểu nhầm thành đọc báo.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",

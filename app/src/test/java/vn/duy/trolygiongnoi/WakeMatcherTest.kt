@@ -57,3 +57,30 @@ class TopicTest {
         assertEquals("GTA 6 có mod mua nhà", g.first().title)
     }
 }
+
+class CommandTest {
+    @Test fun stops() {
+        for (t in listOf("hãy dừng lại", "dừng lại", "thôi", "Elantra tắt", "em dừng đọc đi", "ngừng lại", "thôi đủ rồi", "im đi", "stop"))
+            assertTrue(t, Assistant.isStop(t))
+        for (t in listOf("đọc tin tức", "dừng xe ở đâu", "hôm nay trời đẹp"))
+            assertFalse(t, Assistant.isStop(t))
+    }
+    @Test fun instructions() {
+        val f = { t: String -> Assistant.isInstruction(Assistant.fold(t.lowercase())) }
+        assertTrue(f("khi đọc báo đừng đọc tên người viết và thời gian của bài viết đó"))
+        assertTrue(f("từ nay em đọc ít tin thôi"))
+        assertTrue(f("anh không thích nghe tin bóng đá"))
+        assertFalse(f("đọc tin tức về xe hơi"))
+        assertFalse(f("hôm nay trời thế nào"))
+    }
+}
+
+class NewsIntentTest {
+    private fun newsish(t: String) = Regex("\\b(tin|bai|bao|chu de|tieu de)\\b").containsMatchIn(Assistant.newsNeutral(Assistant.fold(t.lowercase())))
+    @Test fun notNews() {
+        for (t in listOf("áp suất lốp của xe tôi thì đạt bao nhiêu là đủ", "bao giờ thì nên thay dầu xe", "cho anh thông tin về xe Elantra", "mở bài hát vui"))
+            assertFalse(t, newsish(t))
+        for (t in listOf("đọc tin tức", "đọc báo xe hơi", "tin về GTA", "chủ đề xe hơi"))
+            assertTrue(t, newsish(t))
+    }
+}

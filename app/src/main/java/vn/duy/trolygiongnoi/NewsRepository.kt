@@ -67,7 +67,7 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
         runCatching {
             if (!cacheFile.exists()) return@runCatching
             val arr = JSONArray(cacheFile.readText())
-            articles = List(arr.length()) { Article.fromJson(arr.getJSONObject(it)) }
+            articles = List(arr.length()) { Article.fromJson(arr.getJSONObject(it)).let { a -> a.copy(title = clean(a.title)) } }
             _status.value = Status.Ready(articles.size, cacheFile.lastModified())
         }
     }
@@ -185,7 +185,9 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
             .asSequence()
             .mapNotNull { a ->
                 val href = a.absUrl("href").substringBefore('#')
-                val title = clean(a.attr("title").ifBlank { a.text() })
+                // Thẻ bài thường gói cả tiêu đề, tác giả, giờ: ưu tiên chữ trong thẻ tiêu đề bên trong
+                val inner = a.selectFirst("h1, h2, h3, h4, h5, [class*=title]")?.text().orEmpty()
+                val title = clean(a.attr("title").ifBlank { inner.ifBlank { a.ownText().ifBlank { a.text() } } })
                 val h = runCatching { URI(href).host }.getOrNull().orEmpty()
                 if (title.split(' ').size < 6 || !h.endsWith(host.removePrefix("www.")) || isAd(title, href)) null
                 else if (!ARTICLE_LINK.containsMatchIn(href)) null
@@ -212,7 +214,8 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
             ?: return ""
         val paragraphs = container.select("p").ifEmpty { listOf(container) }
             .map { clean(it.text()) }
-            .filter { p -> p.length >= 40 && !isAdParagraph(p) }
+            .map { it.replace(TITLE_JUNK, "").trim() }
+            .filter { p -> p.length >= 40 && !isAdParagraph(p) && !BYLINE.containsMatchIn(p) }
         val text = StringBuilder()
         for (p in paragraphs) {
             if (text.length + p.length > MAX_BODY) break
@@ -269,11 +272,22 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
 
         /** Regex lớp/id của khối quảng cáo, tài trợ, tin liên quan, chia sẻ... */
         private const val JUNK_ATTR =
-            "(?i)(^|[\\s_-])(ads?|adv|advert\\w*|banner\\w*|qc|quangcao|quang-cao|sponsor\\w*|tai-tro|taitro|promo\\w*|related\\w*|lien-quan|tinlienquan|tin-lien-quan|recommend\\w*|social|share\\w*|comment\\w*|newsletter|outbrain|taboola|eclick|admicro|adsbygoogle|google-auto-placed|box-category|readmore|xem-them)([\\s_-]|$)"
+            "(?i)(^|[\\s_-])(ads?|adv|advert\\w*|banner\\w*|qc|quangcao|quang-cao|sponsor\\w*|tai-tro|taitro|promo\\w*|related\\w*|lien-quan|tinlienquan|tin-lien-quan|recommend\\w*|social|share\\w*|comment\\w*|newsletter|outbrain|taboola|eclick|admicro|adsbygoogle|google-auto-placed|box-category|readmore|xem-them|author\\w*|byline|post-meta|entry-meta|article-meta|meta-info|publish\\w*|datetime|time-ago|post-date|entry-date)([\\s_-]|$)"
 
         /** Link trông giống bài viết: .html, .chn (GenK, Autopro), mã số dài, /năm/, /bai-viet/.../12345 (Moveek), slug dài (VietGame). */
         /** Phần thừa trong tiêu đề: "... - Tin Game" (VietGame), "Tin điện ảnh ..."/"Đánh giá phim ..." (Moveek). */
-        private val TITLE_JUNK = Regex("""\s*[-–|]\s*Tin Game\s*$|^(Tin điện ảnh|Đánh giá phim)\s+""", RegexOption.IGNORE_CASE)
+        private val TITLE_JUNK = Regex(
+            """\s*[-–|]\s*Tin Game\s*$|^(Tin điện ảnh|Đánh giá phim)\s+""" +
+                // "... linhhuynh0257 · 17:45 18/12", "... 13:59 17/12", "... 2 giờ trước", "... - 20/12/2026"
+                """|(\s+[\p{L}\p{N}_.]+\s*[·•|]\s*|\s+)\d{1,2}[:h]\d{2}(\s+\d{1,2}/\d{1,2}(/\d{2,4})?)?\s*$""" +
+                """|\s*[·•|-]?\s*\d{1,2}/\d{1,2}/\d{2,4}\s*$|\s*[·•|-]?\s*\d+\s+(phút|giờ|ngày|tuần)\s+trước\s*$""",
+            RegexOption.IGNORE_CASE,
+        )
+        /** Dòng tác giả, giờ đăng, nguồn ảnh... trong thân bài. */
+        private val BYLINE = Regex(
+            """^(tác giả|người viết|bài(:| viết:)|theo|nguồn|ảnh|đăng lúc|cập nhật)\b.{0,80}$|^[\p{L}\p{N}_. ]{2,40}\s*[·•|-]\s*\d{1,2}[:h]\d{2}|^\d{1,2}[:h]\d{2}.{0,20}\d{1,2}/\d{1,2}|^(thứ (hai|ba|tư|năm|sáu|bảy)|chủ nhật),?\s+\d{1,2}/\d{1,2}""",
+            RegexOption.IGNORE_CASE,
+        )
 
         private val ARTICLE_LINK = Regex(
             """\.(html?|htm|chn)$|-\d{5,}|/\d{4}/|/\d{4,}/?$|/[a-z0-9]+(-[a-z0-9]+){4,}/?$""",

@@ -34,6 +34,36 @@ class Assistant(
         reply(AppConfig.fill("Dạ, {xung} nhớ rồi ạ: ") + clean + ".")
     }
 
+    /** "Khi đọc báo đừng đọc tên người viết": ghi nhớ lời dặn, chỉnh luôn cấu hình nếu khớp, rồi xác nhận. */
+    private fun rememberInstruction(text: String) {
+        val clean = text.trim().trimEnd('.', '!', '?')
+        memory.addFact(AppConfig.fill("{goi} {chu} dặn: ") + clean, "dan")
+        val n = fold(clean.lowercase())
+        val neg = Regex("\\b(dung|khong|khoi|bo|thoi)\\b").containsMatchIn(n)
+        val changes = mutableMapOf<String, String>()
+        if (n.contains("ten bao") || n.contains("ten trang") || n.contains("nguon")) changes["doc_ten_bao"] = (!neg).toString()
+        Regex("(\\d{1,2}) (tin|tieu de|bai)").find(n)?.let { changes["so_tieu_de"] = it.groupValues[1] }
+        if (Regex("chao (khi|luc) mo").containsMatchIn(n)) changes["chao_khi_mo"] = (!neg).toString()
+        if (changes.isNotEmpty()) AppConfig.save(changes)
+        val already = Regex("tac gia|nguoi viet|thoi gian|ngay gio|gio dang|ngay dang").containsMatchIn(n)
+        reply(AppConfig.fill("Dạ, {xung} nhớ rồi ạ.") +
+            (if (already) AppConfig.fill(" Từ giờ {xung} bỏ tên người viết với giờ đăng khi đọc báo.") else "") +
+            (if (changes.isNotEmpty() && !already) AppConfig.fill(" {xung} chỉnh luôn trong cấu hình rồi.") else ""))
+    }
+
+    /** "Quên chuyện ... đi": xoá các ghi nhớ khớp nhất. */
+    private fun forgetFact(what: String) {
+        val words = what.split(' ').filter { it.length >= 2 && it !in setOf("di", "nhe", "nha", "la", "ve", "rang", "cai", "do") }
+        val fs = memory.facts
+        val idx = fs.indices.filter { i ->
+            val f = fold(fs[i].text.lowercase())
+            words.isNotEmpty() && words.count { f.contains(it) } >= maxOf(1, (words.size + 1) / 2)
+        }
+        if (idx.isEmpty()) { reply(AppConfig.fill("Dạ {xung} không thấy ghi nhớ nào như vậy ạ.")); return }
+        idx.sortedDescending().forEach { memory.removeFact(it) }
+        reply(AppConfig.fill("Dạ, {xung} quên ${idx.size} điều đó rồi ạ."))
+    }
+
     private fun recallFacts() {
         val fs = memory.facts.takeLast(10)
         if (fs.isEmpty()) {
@@ -79,12 +109,18 @@ class Assistant(
         cancel()
         val q = utterance.trim().lowercase()
         val n = fold(q)
+        // Bản dùng riêng để nhận lệnh tin tức: bỏ các cụm dễ nhầm như bao nhiêu, bao giờ, thông tin, tin nhắn, bài hát...
+        val nn = newsNeutral(n)
         val num = articleNumber(q)
-        val newsish = Regex("\\b(tin|bai|bao|chu de|tieu de)\\b").containsMatchIn(n)
+        val newsish = Regex("\\b(tin|bai|bao|chu de|tieu de)\\b").containsMatchIn(nn)
 
         val remember = REMEMBER.find(q)
+        val forget = FORGET.find(n)
         when {
+            isStop(utterance) -> { newsMode = false; return } // đã dừng đọc ở cancel()
             remember != null && remember.groupValues.last().length > 4 -> rememberFact(remember.groupValues.last())
+            forget != null && forget.groupValues[1].length > 2 -> forgetFact(forget.groupValues[1])
+            isInstruction(n) -> rememberInstruction(utterance)
             Regex("(em|ban|elantra)?.*(nho|biet) (gi|nhung gi|duoc gi) ve (anh|toi|minh)").containsMatchIn(n) -> recallFacts()
             Regex("(mo|phat|bat|nghe|cho).*(nhac|bai hat)").containsMatchIn(n) -> reply(AppConfig.text("nhac_chua_co"))
             NAVIGATE.containsMatchIn(n) -> navigate(utterance)
@@ -98,17 +134,17 @@ class Assistant(
             n.contains("tom tat") && num != null -> summarize(num - 1)
             n.contains("tin tiep") || n.contains("bai tiep") || n.contains("tin sau") || n.contains("bai sau") ->
                 readFromList(lastArticle + 1)
-            num != null && (newsMode || newsish) -> readFromList(num - 1)
-            (Regex("(doi|chuyen|sang) .*(chu de|tin|bai|ve)|(tin|bai)( [a-z]+){0,4} (ve|lien quan)|chu de").containsMatchIn(n) ||
-                TOPICS.any { it.first.containsMatchIn(n) }) && newsish ->
+            num != null && (newsish || (newsMode && n.split(' ').size <= 5)) -> readFromList(num - 1)
+            (Regex("(doi|chuyen|sang) .*(chu de|tin|bai|ve)|(tin|bai)( [a-z]+){0,4} (ve|lien quan)|chu de").containsMatchIn(nn) ||
+                TOPICS.any { it.first.containsMatchIn(nn) }) && newsish ->
                 if (newsMode && SINGLE_PICK.containsMatchIn(n)) pickArticle(utterance) else topicNews(utterance)
-            Regex("(doc|nghe|co|xem|ban|ke).*(tin tuc|tin moi|ban tin|tieu de|thoi su|bao)").containsMatchIn(n) ||
+            Regex("(doc|nghe|co|xem|ban|ke).*(tin tuc|tin moi|ban tin|tieu de|thoi su|bao)").containsMatchIn(nn) ||
                 n == "tin tuc" -> readHeadlines()
             newsMode && newsish -> pickArticle(utterance)
             AppConfig.bool("tra_cuu_mang") && LIVE.containsMatchIn(n) -> { newsMode = false; webAnswer(utterance, Web.LIVE) }
             else -> {
                 newsMode = false
-                askLlm(utterance, withNews = Regex("\\b(tin|bao|thoi su)\\b").containsMatchIn(n))
+                askLlm(utterance, withNews = Regex("\\b(tin|bao|thoi su)\\b").containsMatchIn(nn))
             }
         }
     }
@@ -540,7 +576,26 @@ class Assistant(
             "không markdown, không emoji, không giải thích."
         private const val FAST_SYSTEM = "Bạn là bộ lọc tin tức chạy nhanh. Chỉ trả lời đúng định dạng được yêu cầu, không giải thích, không thêm chữ nào khác."
 
-        private val STOP = Regex("^(stop|dung|tat|thoi|huy|im)( lai| di| nha| nhe)?( (e ?lan ?tra|elantra|em))?$|(e ?lan ?tra|elantra) (tat|stop|dung|thoi|im|huy)|(stop|tat|dung) (e ?lan ?tra|elantra)")
+        private val STOP = Regex(
+            "^((hay|em|thoi|ok|oke|okay|duoc roi|du roi|anh bao|anh noi|lam on)\\s+)*" +
+                "(stop|dung|ngung|ngat|tat|thoi|huy|im|im lang|khong doc nua|dung doc|ngung doc|thoi khong doc|dung noi|thoi du roi|du roi)" +
+                "(\\s+(lai|di|nha|nhe|nua|doc|noi|ngay|lien|luon|giup anh|cho anh|em|a|nhanh|e ?lan ?tra|elantra))*$" +
+                "|(e ?lan ?tra|elantra) (tat|stop|dung|ngung|thoi|im|huy)|(stop|tat|dung|ngung) (e ?lan ?tra|elantra)"
+        )
+
+        private val NOT_NEWS = Regex("\\bbao (nhieu|gio|lau|xa|ve|hiem|duong|tri|dam|cao|nang|tuoi)\\b|\\bthong tin\\b|\\btin (nhan|tuong|cay|hoc)\\b|\\bniem tin\\b|\\bbai (hat|tap|do|giang)\\b|\\bbao (cao|thuc)\\b")
+        internal fun newsNeutral(n: String) = n.replace(NOT_NEWS, " _ ").replace(Regex("\\s+"), " ").trim()
+
+        /** Lời dặn lâu dài: "từ nay…", "khi đọc báo đừng…", "lần sau nhớ…", "anh không thích…". */
+        internal fun isInstruction(n: String): Boolean {
+            if (n.split(' ').size < 4) return false
+            return Regex("^(tu nay|tu gio|tu bay gio|lan sau|sau nay|ve sau|moi lan|moi khi)\\b").containsMatchIn(n) ||
+                Regex("^(khi|luc|neu)\\s+.+\\s+(thi\\s+)?(hay|dung|nho|nen|phai|khong duoc|dung co|dung bao gio)\\s+").containsMatchIn(n) ||
+                Regex("^(anh|toi|minh)\\s+(khong thich|ghet|khong muon)\\b").containsMatchIn(n) ||
+                Regex("\\b(dung bao gio|khong bao gio duoc)\\b").containsMatchIn(n)
+        }
+
+        internal val FORGET = Regex("^(?:hay |em )?(?:quen|xoa ghi nho|xoa)\\s+(?:di\\s+)?(?:(?:ghi nho|dieu|chuyen|viec|cai)\\s+)?(?:ve\\s+|la\\s+|rang\\s+)?(.+?)(?:\\s+di)?$")
 
         fun isStop(text: String) = STOP.containsMatchIn(fold(text.lowercase()).trim().trimEnd('.', '!'))
 

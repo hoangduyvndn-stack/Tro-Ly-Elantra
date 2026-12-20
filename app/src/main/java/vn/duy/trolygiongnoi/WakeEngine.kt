@@ -64,6 +64,8 @@ class WakeEngine(private val context: Context, private val voice: VoiceProfile, 
 
     /** Trả về câu trợ lý đang đọc, hoặc null nếu đang im. */
     @Volatile var speechProbe: (() -> String?)? = null
+    /** Trợ lý có đang đọc thành tiếng không. */
+    @Volatile var speakingProbe: (() -> Boolean)? = null
 
     private fun selfSaysName(): Boolean {
         val t = speechProbe?.invoke() ?: (if (speakingGuard) speakingText else return false)
@@ -93,7 +95,11 @@ class WakeEngine(private val context: Context, private val voice: VoiceProfile, 
                 val text = runCatching { asr.transcribe(head) }.getOrElse { Log.e(TAG, "asr", it); "" }
                 if (text.isBlank()) return@execute
                 lastHeard = text
-                val hit = WakeMatcher.find(text, voice.wakeAliases) ?: return@execute
+                val hit = WakeMatcher.find(text, voice.wakeAliases)
+                    ?: if (speakingProbe?.invoke() == true && text.split(' ').size <= 7 && Assistant.isStop(text) &&
+                        !Assistant.fold(speechProbe?.invoke().orEmpty().lowercase()).contains(Assistant.fold(text.lowercase()))
+                    ) WakeMatcher.Hit(0, 0, stop = true, command = "") // đang đọc mà anh nói "dừng lại" thì dừng, không cần gọi tên
+                    else return@execute
                 if (!hit.stop && selfSaysName()) return@execute
                 val now = System.currentTimeMillis()
                 if (now - lastFire < 1500) return@execute
