@@ -31,9 +31,8 @@ class Prefs(context: Context) {
 
     val speechRate: Float get() = 0.5f + rateStep * 0.1f
 
-    var downloadId: Long
-        get() = sp.getLong("dl_id", -1L)
-        set(value) = sp.edit().putLong("dl_id", value).apply()
+    fun downloadId(model: String): Long = sp.getLong("dl_id_$model", if (model == "e2b") sp.getLong("dl_id", -1L) else -1L)
+    fun setDownloadId(model: String, id: Long) = sp.edit().putLong("dl_id_$model", id).remove("dl_id").apply()
 
     companion object {
         private const val KEY_SOURCES = "sources"

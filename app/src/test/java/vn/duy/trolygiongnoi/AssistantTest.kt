@@ -45,4 +45,9 @@ class AssistantTest {
         val w = MemoryStore.words("Anh thích nghe nhạc Trịnh khi lái xe")
         assertTrue("nhac" in w && "trinh" in w && "anh" !in w)
     }
+
+    @Test fun parseNumbers() {
+        assertEquals(listOf(3, 1, 7), Assistant.parseNumbers("3, 1, 7, 3, 99", 10))
+        assertEquals(emptyList<Int>(), Assistant.parseNumbers("0", 10))
+    }
 }

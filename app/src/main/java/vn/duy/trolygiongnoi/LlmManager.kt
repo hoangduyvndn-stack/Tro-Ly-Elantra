@@ -26,8 +26,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** Chạy Gemma 4 E2B ngay trên máy qua LiteRT-LM. */
-class LlmManager(private val context: Context) {
+/** Thông tin một mô hình Gemma. */
+data class ModelSpec(val id: String, val label: String, val fileName: String, val url: String, val sizeGb: String)
+
+/** Chạy một mô hình Gemma ngay trên máy qua LiteRT-LM. */
+class LlmManager(private val context: Context, val spec: ModelSpec) {
 
     sealed class State {
         data object NoModel : State()
@@ -47,7 +50,7 @@ class LlmManager(private val context: Context) {
     private val lock = Mutex()
 
     val modelDir: File get() = context.getExternalFilesDir(null) ?: context.filesDir
-    val modelFile: File get() = File(modelDir, MODEL_FILE)
+    val modelFile: File get() = File(modelDir, spec.fileName)
 
     fun hasModel() = modelFile.exists() && modelFile.length() > 1_000_000_000L
 
@@ -77,7 +80,7 @@ class LlmManager(private val context: Context) {
                     engine = e
                     conversation = newConversation(e)
                     _state.value = State.Ready(name)
-                    Log.i(TAG, "Gemma ready on $name")
+                    Log.i(TAG, "${spec.label} ready on $name")
                     return@withContext
                 } catch (t: Throwable) {
                     Log.w(TAG, "init $name failed", t)
@@ -124,13 +127,14 @@ class LlmManager(private val context: Context) {
     @Volatile private var sideConversation: Conversation? = null
 
     /** Chạy một yêu cầu riêng (không lẫn vào hội thoại chính), ví dụ rút ghi nhớ. */
-    suspend fun oneShot(system: String, prompt: String): String = withContext(Dispatchers.IO) {
+    suspend fun oneShot(system: String, prompt: String, maxTokens: Int? = null, temperature: Double = 0.2): String = withContext(Dispatchers.IO) {
         val e = engine ?: throw IllegalStateException("Mô hình chưa sẵn sàng")
         val conv = lock.withLock {
             e.createConversation(
                 ConversationConfig(
                     systemInstruction = Contents.of(system),
-                    samplerConfig = SamplerConfig(topK = 20, topP = 0.9, temperature = 0.2),
+                    samplerConfig = SamplerConfig(topK = 20, topP = 0.9, temperature = temperature),
+                    maxOutputToken = maxTokens,
                 )
             )
         }
@@ -150,38 +154,38 @@ class LlmManager(private val context: Context) {
 
     fun startDownload(prefs: Prefs): Long {
         val dm = context.getSystemService(DownloadManager::class.java)
-        File(modelDir, "$MODEL_FILE.part").delete()
-        val req = DownloadManager.Request(Uri.parse(MODEL_URL))
-            .setTitle("Gemma 4 E2B")
+        File(modelDir, "$spec.fileName.part").delete()
+        val req = DownloadManager.Request(Uri.parse(spec.url))
+            .setTitle(spec.label)
             .setDescription("Mô hình AI cho Trợ lý Elantra")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
             .setAllowedOverMetered(true)
-            .setDestinationInExternalFilesDir(context, null, "$MODEL_FILE.part")
+            .setDestinationInExternalFilesDir(context, null, "$spec.fileName.part")
         val id = dm.enqueue(req)
-        prefs.downloadId = id
+        prefs.setDownloadId(spec.id, id)
         _state.value = State.Downloading(0f)
         return id
     }
 
     /** Kiểm tra tiến độ tải. Trả về true khi đã xong (thành công hoặc lỗi). */
     fun pollDownload(prefs: Prefs): Boolean {
-        val id = prefs.downloadId
+        val id = prefs.downloadId(spec.id)
         if (id < 0) return true
         val dm = context.getSystemService(DownloadManager::class.java)
         dm.query(DownloadManager.Query().setFilterById(id)).use { c ->
-            if (!c.moveToFirst()) { prefs.downloadId = -1; refreshState(); return true }
+            if (!c.moveToFirst()) { prefs.setDownloadId(spec.id, -1); refreshState(); return true }
             val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
             val done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
             val total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
             when (status) {
                 DownloadManager.STATUS_SUCCESSFUL -> {
-                    File(modelDir, "$MODEL_FILE.part").renameTo(modelFile)
-                    prefs.downloadId = -1
+                    File(modelDir, "$spec.fileName.part").renameTo(modelFile)
+                    prefs.setDownloadId(spec.id, -1)
                     _state.value = State.Loading
                     return true
                 }
                 DownloadManager.STATUS_FAILED -> {
-                    prefs.downloadId = -1
+                    prefs.setDownloadId(spec.id, -1)
                     _state.value = State.Error("Tải mô hình thất bại, hãy thử lại.")
                     return true
                 }
@@ -196,7 +200,7 @@ class LlmManager(private val context: Context) {
     /** Chép file .litertlm người dùng chọn (đã tải sẵn bằng trình duyệt). */
     suspend fun importModel(uri: Uri, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
         val total = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-        val tmp = File(modelDir, "$MODEL_FILE.part")
+        val tmp = File(modelDir, "$spec.fileName.part")
         context.contentResolver.openInputStream(uri)!!.use { input ->
             tmp.outputStream().use { out ->
                 val buf = ByteArray(1 shl 20)
@@ -216,9 +220,14 @@ class LlmManager(private val context: Context) {
 
     companion object {
         private const val TAG = "Llm"
-        const val MODEL_FILE = "gemma-4-E2B-it.litertlm"
-        const val MODEL_URL =
-            "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
+        val E2B = ModelSpec(
+            "e2b", "Gemma 4 E2B", "gemma-4-E2B-it.litertlm",
+            "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm", "2,6",
+        )
+        val E4B = ModelSpec(
+            "e4b", "Gemma 4 E4B", "gemma-4-E4B-it.litertlm",
+            "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm", "3,7",
+        )
 
     }
 }

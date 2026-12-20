@@ -10,7 +10,14 @@ class App : Application() {
     lateinit var prefs: Prefs; private set
     lateinit var news: NewsRepository; private set
     lateinit var speaker: Speaker; private set
-    lateinit var llm: LlmManager; private set
+    /** E2B: đọc báo, chọn tin, việc nhanh (tiết kiệm pin) */
+    lateinit var llmFast: LlmManager; private set
+    /** E4B: quản gia, trò chuyện, suy luận */
+    lateinit var llmSmart: LlmManager; private set
+
+    /** Mô hình cho vai quản gia: E4B nếu sẵn sàng, không thì tạm dùng E2B. */
+    val butler: LlmManager
+        get() = if (llmSmart.state.value is LlmManager.State.Ready || llmFast.state.value !is LlmManager.State.Ready) llmSmart else llmFast
     lateinit var memory: MemoryStore; private set
 
     override fun onCreate() {
@@ -20,7 +27,8 @@ class App : Application() {
         prefs = Prefs(this)
         news = NewsRepository(this, prefs)
         speaker = Speaker(this, prefs)
-        llm = LlmManager(this)
+        llmFast = LlmManager(this, LlmManager.E2B)
+        llmSmart = LlmManager(this, LlmManager.E4B)
         memory = MemoryStore(this)
     }
 

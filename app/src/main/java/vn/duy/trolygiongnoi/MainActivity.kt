@@ -43,16 +43,12 @@ class MainActivity : Activity(), Speaker.Listener {
     private lateinit var controls: LinearLayout
     private lateinit var btnPause: Button
     private lateinit var modelPanel: LinearLayout
-    private lateinit var txtModel: TextView
-    private lateinit var progressModel: ProgressBar
-    private lateinit var btnDownload: Button
-    private lateinit var btnPickModel: Button
+    private lateinit var modelRows: List<ModelRow>
 
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
     private lateinit var assistant: Assistant
     private var userLine = ""
-    private var pollJob: Job? = null
     private lateinit var updater: Updater
     private var cancelledByUser = false
     private var isResumedNow = false
@@ -92,10 +88,10 @@ class MainActivity : Activity(), Speaker.Listener {
         controls = findViewById(R.id.controls)
         btnPause = findViewById(R.id.btnPause)
         modelPanel = findViewById(R.id.modelPanel)
-        txtModel = findViewById(R.id.txtModel)
-        progressModel = findViewById(R.id.progressModel)
-        btnDownload = findViewById(R.id.btnDownload)
-        btnPickModel = findViewById(R.id.btnPickModel)
+        modelRows = listOf(
+            ModelRow(app.llmFast, "đọc báo, nhanh và tiết kiệm pin", REQ_PICK_MODEL),
+            ModelRow(app.llmSmart, "quản gia, trò chuyện và suy luận", REQ_PICK_MODEL + 1),
+        )
 
         assistant = Assistant(app, scope) { text -> showConversation(text) }
         app.speaker.listener = this
@@ -120,13 +116,6 @@ class MainActivity : Activity(), Speaker.Listener {
         findViewById<Button>(R.id.btnSources).setOnClickListener {
             startActivity(Intent(this, SourcesActivity::class.java))
         }
-        btnDownload.setOnClickListener { startModelDownload() }
-        btnPickModel.setOnClickListener {
-            startActivityForResult(
-                Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),
-                REQ_PICK_MODEL
-            )
-        }
 
         observeStatus()
 
@@ -148,9 +137,14 @@ class MainActivity : Activity(), Speaker.Listener {
             if (AppConfig.bool("tu_lay_tin") || app.news.articles.isEmpty()) app.news.refresh()
         }
         // Nạp mô hình Gemma nếu đã có trong máy
-        app.llm.refreshState()
-        if (app.prefs.downloadId >= 0) watchDownload()
-        else scope.launch { app.llm.initialize() }
+        // Nạp lần lượt: E2B trước (đọc báo), rồi E4B (quản gia), tránh nạp cùng lúc gây nóng máy
+        scope.launch {
+            for (row in modelRows) {
+                row.llm.refreshState()
+                if (app.prefs.downloadId(row.llm.spec.id) >= 0) row.watchDownload()
+                else row.llm.initialize()
+            }
+        }
 
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_AUDIO)
@@ -159,32 +153,109 @@ class MainActivity : Activity(), Speaker.Listener {
 
     private fun observeStatus() {
         scope.launch {
-            combine(app.news.status, app.llm.state) { n, l -> n to l }.collect { (n, l) ->
-                val news = when (n) {
-                    is NewsRepository.Status.Idle -> "Tin: chưa tải"
-                    is NewsRepository.Status.Loading -> "Tin: đang tải ${n.done}/${n.total}"
-                    is NewsRepository.Status.Ready -> "Tin: ${n.count} bài (cập nhật ${TIME.format(Date(n.at))})"
-                    is NewsRepository.Status.Error -> "Tin: ${n.message}"
+            combine(app.news.status, app.llmFast.state, app.llmSmart.state) { n, a, b -> Triple(n, a, b) }
+                .collect { (n, a, b) ->
+                    val news = when (n) {
+                        is NewsRepository.Status.Idle -> "Tin: chưa tải"
+                        is NewsRepository.Status.Loading -> "Tin: đang tải ${n.done}/${n.total}"
+                        is NewsRepository.Status.Ready -> "Tin: ${n.count} bài (cập nhật ${TIME.format(Date(n.at))})"
+                        is NewsRepository.Status.Error -> "Tin: ${n.message}"
+                    }
+                    txtStatus.text = listOf(news, modelLine("E2B đọc báo", a), modelLine("E4B quản gia", b))
+                        .joinToString("\n") + (app.speaker.initError?.let { "\n$it" } ?: "")
+                    modelRows.forEach { it.render() }
+                    modelPanel.visibility = if (modelRows.any { it.needsAction() }) View.VISIBLE else View.GONE
                 }
-                val ai = when (l) {
-                    is LlmManager.State.NoModel -> "AI: chưa có mô hình"
-                    is LlmManager.State.Downloading -> "AI: đang tải ${(l.progress * 100).toInt()}%"
-                    is LlmManager.State.Loading -> "AI: đang khởi động Gemma…"
-                    is LlmManager.State.Ready -> "AI: Gemma 4 E2B sẵn sàng (${l.backend})"
-                    is LlmManager.State.Error -> "AI: ${l.message}"
+        }
+    }
+
+    private fun modelLine(name: String, l: LlmManager.State) = "$name: " + when (l) {
+        is LlmManager.State.NoModel -> "chưa có mô hình"
+        is LlmManager.State.Downloading -> "đang tải ${(l.progress * 100).toInt()}%"
+        is LlmManager.State.Loading -> "đang khởi động…"
+        is LlmManager.State.Ready -> "sẵn sàng (${l.backend})"
+        is LlmManager.State.Error -> l.message
+    }
+
+    /** Một dòng tải / chọn file cho mỗi mô hình. */
+    private inner class ModelRow(val llm: LlmManager, role: String, val requestCode: Int) {
+        private val dp = resources.displayMetrics.density
+        private val box = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, (4 * dp).toInt(), 0, (10 * dp).toInt())
+        }
+        private val title = TextView(this@MainActivity).apply {
+            text = "${llm.spec.label} (khoảng ${llm.spec.sizeGb} GB): $role. Tải một lần, sau đó chạy offline."
+            textSize = 14f
+        }
+        private val progress = ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000; visibility = View.GONE
+        }
+        private val btnDl = smallButton("Tải mô hình") {
+            llm.startDownload(app.prefs)
+            toast("Đang tải ${llm.spec.label} (~${llm.spec.sizeGb} GB). Nên dùng Wi-Fi.")
+            watchDownload()
+        }
+        private val btnPick = smallButton("Chọn file có sẵn") {
+            startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), requestCode
+            )
+        }
+        private var pollJob: Job? = null
+
+        init {
+            box.addView(title)
+            box.addView(progress)
+            val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(btnDl, LinearLayout.LayoutParams(0, (44 * dp).toInt(), 1f).apply { marginEnd = (6 * dp).toInt() })
+            row.addView(btnPick, LinearLayout.LayoutParams(0, (44 * dp).toInt(), 1f).apply { marginStart = (6 * dp).toInt() })
+            box.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * dp).toInt() })
+            modelPanel.addView(box)
+        }
+
+        fun needsAction() = llm.state.value.let {
+            it is LlmManager.State.NoModel || it is LlmManager.State.Error || it is LlmManager.State.Downloading
+        }
+
+        fun render() {
+            val st = llm.state.value
+            box.visibility = if (needsAction()) View.VISIBLE else View.GONE
+            val downloading = st is LlmManager.State.Downloading
+            progress.visibility = if (downloading) View.VISIBLE else View.GONE
+            if (st is LlmManager.State.Downloading) progress.progress = (st.progress * 1000).toInt()
+            btnDl.isEnabled = !downloading
+            btnPick.isEnabled = !downloading
+        }
+
+        fun watchDownload() {
+            pollJob?.cancel()
+            pollJob = scope.launch {
+                while (isActive) {
+                    if (llm.pollDownload(app.prefs)) break
+                    delay(1000)
                 }
-                txtStatus.text = "$news\n$ai" + (app.speaker.initError?.let { "\n$it" } ?: "")
-                modelPanel.visibility = when (l) {
-                    is LlmManager.State.NoModel, is LlmManager.State.Error, is LlmManager.State.Downloading -> View.VISIBLE
-                    else -> View.GONE
-                }
-                val downloading = l is LlmManager.State.Downloading
-                progressModel.visibility = if (downloading) View.VISIBLE else View.GONE
-                if (l is LlmManager.State.Downloading) progressModel.progress = (l.progress * 1000).toInt()
-                btnDownload.isEnabled = !downloading
-                btnPickModel.isEnabled = !downloading
+                llm.initialize()
             }
         }
+
+        fun import(uri: android.net.Uri) {
+            progress.visibility = View.VISIBLE
+            title.text = "Đang chép ${llm.spec.label} vào app…"
+            scope.launch {
+                runCatching {
+                    llm.importModel(uri) { p -> runOnUiThread { progress.progress = (p * 1000).toInt() } }
+                }.onFailure { toast("Không chép được file: ${it.message}") }
+                llm.initialize()
+            }
+        }
+    }
+
+    private fun smallButton(label: String, onClick: () -> Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        setTextColor(getColor(R.color.text))
+        setBackgroundResource(R.drawable.btn_bg)
+        setOnClickListener { onClick() }
     }
 
     // ---------------- Nhận giọng nói ----------------
@@ -294,39 +365,12 @@ class MainActivity : Activity(), Speaker.Listener {
         }
     }
 
-    // ---------------- Mô hình ----------------
-
-    private fun startModelDownload() {
-        app.llm.startDownload(app.prefs)
-        toast("Đang tải mô hình (~2,6 GB). Nên dùng Wi-Fi.")
-        watchDownload()
-    }
-
-    private fun watchDownload() {
-        pollJob?.cancel()
-        pollJob = scope.launch {
-            while (isActive) {
-                if (app.llm.pollDownload(app.prefs)) break
-                delay(1000)
-            }
-            app.llm.initialize()
-        }
-    }
-
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_PICK_MODEL && resultCode == RESULT_OK) {
-            val uri = data?.data ?: return
-            progressModel.visibility = View.VISIBLE
-            txtModel.text = "Đang chép mô hình vào app…"
-            scope.launch {
-                runCatching {
-                    app.llm.importModel(uri) { p -> runOnUiThread { progressModel.progress = (p * 1000).toInt() } }
-                }.onFailure { toast("Không chép được file: ${it.message}") }
-                app.llm.initialize()
-            }
-        }
+        val uri = data?.data ?: return
+        if (resultCode != RESULT_OK) return
+        modelRows.firstOrNull { it.requestCode == requestCode }?.import(uri)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

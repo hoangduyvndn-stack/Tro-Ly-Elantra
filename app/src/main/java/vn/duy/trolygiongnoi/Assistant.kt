@@ -52,7 +52,7 @@ class Assistant(
                 delay(1500)
                 val known = memory.facts.takeLast(20).joinToString("\n") { "- ${it.text}" }.ifBlank { "(chưa có)" }
                 val convo = batch.joinToString("\n") { "Chủ nhà: ${it.user}\nTrợ lý: ${it.ai.take(600)}" }
-                val out = app.llm.oneShot(
+                val out = fastOrButler().oneShot(
                     EXTRACT_SYSTEM.replace("{chu}", AppConfig.fill("{goi} {chu}")),
                     "Ghi nhớ đã có:\n$known\n\nĐoạn hội thoại mới:\n$convo",
                 )
@@ -75,6 +75,8 @@ class Assistant(
         cancel()
         val q = utterance.trim().lowercase()
         val n = fold(q)
+        val num = articleNumber(q)
+        val newsish = Regex("\\b(tin|bai|bao|chu de|tieu de)\\b").containsMatchIn(n)
 
         val remember = REMEMBER.find(q)
         when {
@@ -82,65 +84,205 @@ class Assistant(
             Regex("(em|ban|elantra)?.*(nho|biet) (gi|nhung gi|duoc gi) ve (anh|toi|minh)").containsMatchIn(n) -> recallFacts()
             Regex("(mo|phat|bat|nghe|cho).*(nhac|bai hat)").containsMatchIn(n) -> reply(AppConfig.text("nhac_chua_co"))
             n.contains("cap nhat tin") || n.contains("lam moi tin") || n.contains("tai lai tin") -> refreshNews()
-            n.matches(Regex(".*tom tat.*")) && articleNumber(q) != null -> summarize(articleNumber(q)!! - 1)
-            (n.contains("tin tiep") || n.contains("bai tiep") || n.contains("tin sau")) -> readArticle(lastArticle + 1)
-            Regex("(doc|nghe|mo).*(tin|bai)").containsMatchIn(n) && articleNumber(q) != null -> readArticle(articleNumber(q)!! - 1)
-            Regex("(doc|nghe|co|xem|ban).*(tin tuc|tin moi|ban tin|tieu de|thoi su|bao)").containsMatchIn(n) ||
+            n.contains("tom tat") && num != null -> summarize(num - 1)
+            n.contains("tin tiep") || n.contains("bai tiep") || n.contains("tin sau") || n.contains("bai sau") ->
+                readFromList(lastArticle + 1)
+            num != null && (newsMode || newsish) -> readFromList(num - 1)
+            Regex("(doi|chuyen|sang) .*(chu de|tin|bai|ve)|(tin|bai)( [a-z]+){0,2} (ve|lien quan)|chu de").containsMatchIn(n) && newsish ->
+                if (newsMode && SINGLE_PICK.containsMatchIn(n)) pickArticle(utterance) else topicNews(utterance)
+            Regex("(doc|nghe|co|xem|ban|ke).*(tin tuc|tin moi|ban tin|tieu de|thoi su|bao)").containsMatchIn(n) ||
                 n == "tin tuc" -> readHeadlines()
-            else -> askLlm(utterance, withNews = Regex("\\b(tin|bao|thoi su)\\b").containsMatchIn(n))
+            newsMode && newsish -> pickArticle(utterance)
+            else -> {
+                newsMode = false
+                askLlm(utterance, withNews = Regex("\\b(tin|bao|thoi su)\\b").containsMatchIn(n))
+            }
         }
     }
 
     fun cancel() {
         extractJob?.cancel()
         job?.cancel()
-        app.llm.cancel()
+        app.llmFast.cancel()
+        app.llmSmart.cancel()
         speaker.cancel()
     }
 
-    // ---------------- Tin tức ----------------
+    // ---------------- Tin tức (Gemma E2B: nhanh, ít vòng vo) ----------------
 
-    private fun readHeadlines() {
-        val list = app.news.articles.take(AppConfig.int("so_tieu_de", 10).coerceIn(1, 40))
-        if (list.isEmpty()) {
-            reply(
-                if (app.news.status.value is NewsRepository.Status.Loading) AppConfig.text("dang_tai_tin")
-                else AppConfig.text("chua_co_tin")
-            )
-            return
-        }
-        val withSource = AppConfig.bool("doc_ten_bao")
-        val sb = StringBuilder(AppConfig.text("tin_mo_dau", "n" to list.size)).append(' ')
-        list.forEachIndexed { i, a ->
-            sb.append("Tin số ${i + 1}").append(if (withSource) ", ${a.source}: " else ": ")
-                .append(a.title.trimEnd('.')).append(". ")
-        }
-        sb.append(AppConfig.text("tin_ket"))
-        lastArticle = -1
-        reply(sb.toString())
+    /** Danh sách tin vừa đọc cho anh nghe (để chọn "bài đầu tiên", "bài về GTA"…) */
+    private var currentList: List<Article> = emptyList()
+    private var shortTitles: Map<String, String> = emptyMap()
+    private var newsMode = false
+
+    private val fastReady get() = app.llmFast.state.value is LlmManager.State.Ready
+    private fun headlineCount() = AppConfig.int("so_tieu_de", 10).coerceIn(1, 30)
+    private fun pool() = app.news.articles.take(POOL)
+
+    private fun noNewsReply(): Boolean {
+        if (app.news.articles.isNotEmpty()) return false
+        reply(
+            if (app.news.status.value is NewsRepository.Status.Loading) AppConfig.text("dang_tai_tin")
+            else AppConfig.text("chua_co_tin")
+        )
+        return true
     }
 
-    private fun readArticle(index: Int) {
-        val list = app.news.articles
+    private fun interests(): String {
+        val cfg = AppConfig.text("so_thich_tin").trim()
+        val facts = memory.relevantFacts("tin tức báo chủ đề quan tâm thích theo dõi thị trường công nghệ xe", 8)
+            .joinToString("\n") { "- ${it.text}" }
+        return listOf(cfg, facts).filter { it.isNotBlank() }.joinToString("\n").ifBlank { "(chưa rõ, chọn tin quan trọng và đa dạng)" }
+    }
+
+    /** "Hãy đọc tin tức": E2B chọn các tiêu đề hợp sở thích nhất từ mọi trang. */
+    private fun readHeadlines() {
+        if (noNewsReply()) return
+        val count = headlineCount()
+        val pool = pool()
+        if (!fastReady || !AppConfig.bool("chon_tin_theo_so_thich")) {
+            speakList(pool.take(count), AppConfig.text("tin_mo_dau", "n" to minOf(count, pool.size)))
+            return
+        }
+        speaker.begin(streaming = true)
+        speaker.append(AppConfig.fill("Dạ, {xung} lọc tin cho {goi} liền."))
+        onText("…")
+        job = scope.launch {
+            val picked = runCatching {
+                val prompt = "Sở thích của chủ nhà:\n${interests()}\n\nDanh sách tin mới:\n${numbered(pool)}\n\n" +
+                    "Chọn đúng $count tin phù hợp nhất với sở thích trên, ưu tiên tin mới và quan trọng, tránh trùng nội dung. " +
+                    "Chỉ trả về các số thứ tự, cách nhau bằng dấu phẩy, xếp từ phù hợp nhất."
+                parseNumbers(app.llmFast.oneShot(FAST_SYSTEM, prompt, maxTokens = 80), pool.size)
+            }.getOrDefault(emptyList())
+            val chosen = (picked.map { pool[it - 1] } + pool).distinct().take(count)
+            speakListSuspend(chosen, AppConfig.text("tin_mo_dau", "n" to chosen.size))
+        }
+    }
+
+    /** "Đổi sang các bài về thị trường xe hơi" */
+    private fun topicNews(utterance: String) {
+        if (noNewsReply()) return
+        if (!fastReady) { readHeadlines(); return }
+        val pool = pool()
+        speaker.begin(streaming = true)
+        speaker.append(AppConfig.fill("Dạ, để {xung} tìm."))
+        onText("…")
+        job = scope.launch {
+            val picked = runCatching {
+                val prompt = "Danh sách tin:\n${numbered(pool)}\n\nChủ nhà nói: \"$utterance\"\n" +
+                    "Chọn tối đa ${headlineCount()} tin đúng chủ đề chủ nhà muốn. Chỉ trả về các số thứ tự cách nhau bằng dấu phẩy. Nếu không có tin nào phù hợp thì trả về 0."
+                parseNumbers(app.llmFast.oneShot(FAST_SYSTEM, prompt, maxTokens = 80), pool.size)
+            }.getOrDefault(emptyList())
+            if (picked.isEmpty()) {
+                speaker.append(AppConfig.fill("Dạ, hiện {xung} chưa thấy tin nào về chủ đề đó. {goi} muốn nghe các tin mới nhất không ạ?"))
+                speaker.endStream()
+                return@launch
+            }
+            speakListSuspend(picked.map { pool[it - 1] }, AppConfig.fill("Dạ, có ${picked.size} tin hợp ý {goi} đây."))
+        }
+    }
+
+    /** "Tôi chọn bài về GTA": E2B tìm bài khớp trong danh sách vừa đọc (rồi tới toàn bộ tin). */
+    private fun pickArticle(utterance: String) {
+        if (noNewsReply()) return
+        if (!fastReady) { askLlm(utterance, withNews = true); return }
+        speaker.begin(streaming = true)
+        onText("…")
+        job = scope.launch {
+            val idx = runCatching {
+                val list = currentList.ifEmpty { pool() }
+                val prompt = "Danh sách tin:\n${numbered(list)}\n\nChủ nhà nói: \"$utterance\"\n" +
+                    "Chủ nhà muốn nghe tin số mấy? Chỉ trả về đúng một số. Nếu không khớp tin nào thì trả về 0."
+                val n = parseNumbers(app.llmFast.oneShot(FAST_SYSTEM, prompt, maxTokens = 8), list.size).firstOrNull()
+                if (n != null) list[n - 1] else null
+            }.getOrNull()
+            if (idx == null) {
+                speaker.append(AppConfig.fill("Dạ, {xung} chưa tìm ra bài {goi} muốn. {goi} nói rõ hơn, hoặc chọn theo số thứ tự giúp {xung} nha."))
+                speaker.endStream()
+                return@launch
+            }
+            val pos = currentList.indexOf(idx)
+            if (pos >= 0) lastArticle = pos
+            speakArticle(idx, if (pos >= 0) pos + 1 else null, continueStream = true)
+        }
+    }
+
+    /** Đọc danh sách tiêu đề; tiêu đề dài hơn 20 từ được E2B rút gọn. */
+    private suspend fun shorten(list: List<Article>) {
+        val long = list.filter { it.title.split(Regex("\\s+")).size > MAX_TITLE_WORDS && it.link !in shortTitles }
+        if (long.isEmpty() || !fastReady) return
+        runCatching {
+            val prompt = "Rút gọn mỗi tiêu đề sau còn dưới $MAX_TITLE_WORDS từ, giữ ý chính, viết tự nhiên để đọc to. " +
+                "Mỗi dòng đúng dạng: số. tiêu đề rút gọn\n" + numbered(long, withSource = false)
+            val out = app.llmFast.oneShot(FAST_SYSTEM, prompt, maxTokens = 50 * long.size)
+            val map = shortTitles.toMutableMap()
+            Regex("(?m)^\\s*(\\d{1,2})[.):-]\\s*(.+)$").findAll(out).forEach { m ->
+                val i = m.groupValues[1].toInt() - 1
+                val t = m.groupValues[2].trim()
+                if (i in long.indices && t.length > 5) map[long[i].link] = t
+            }
+            shortTitles = map
+        }
+    }
+
+    private fun speakList(list: List<Article>, intro: String) {
+        speaker.begin(streaming = true)
+        onText("…")
+        job = scope.launch { speakListSuspend(list, intro) }
+    }
+
+    private suspend fun speakListSuspend(list: List<Article>, intro: String) {
+        shorten(list)
+        currentList = list
+        speakListNow(list, intro)
+    }
+
+    private fun speakListNow(list: List<Article>, intro: String) {
+        lastArticle = -1
+        newsMode = true
+        val withSource = AppConfig.bool("doc_ten_bao")
+        val sb = StringBuilder(intro).append(' ')
+        list.forEachIndexed { i, a ->
+            val title = shortTitles[a.link] ?: a.title
+            sb.append("Tin số ${i + 1}").append(if (withSource) ", ${a.source}: " else ": ")
+                .append(title.trimEnd('.')).append(". ")
+        }
+        sb.append(AppConfig.text("tin_ket"))
+        onText(sb.toString())
+        speaker.append(sb.toString())
+        speaker.endStream()
+    }
+
+    private fun readFromList(index: Int) {
+        val list = currentList.ifEmpty { app.news.articles }
         if (index !in list.indices) {
             reply(if (list.isEmpty()) AppConfig.text("chua_co_tin")
-                else AppConfig.fill("Dạ không có tin số ${index + 1}, hiện {xung} có ${list.size} tin thôi ạ."))
+                else AppConfig.fill("Dạ không có tin số ${index + 1}, danh sách có ${list.size} tin thôi ạ."))
             return
         }
         lastArticle = index
-        val a = list[index]
+        speakArticle(list[index], index + 1, continueStream = false)
+    }
+
+    private fun speakArticle(a: Article, number: Int?, continueStream: Boolean) {
+        newsMode = true
         val body = a.body.ifBlank { a.summary }.ifBlank { "Bài này không lấy được nội dung." }
-        reply("${AppConfig.text("tin_mo_bai", "i" to index + 1, "nguon" to a.source)} ${a.title.trimEnd('.')}. $body")
+        val intro = if (number != null) AppConfig.text("tin_mo_bai", "i" to number, "nguon" to a.source)
+            else AppConfig.fill("Dạ, theo ${a.source}.")
+        val text = "$intro ${a.title.trimEnd('.')}. $body"
+        if (continueStream) { onText(text); speaker.append(text); speaker.endStream() } else reply(text)
     }
 
     private fun summarize(index: Int) {
-        val list = app.news.articles
+        val list = currentList.ifEmpty { app.news.articles }
         if (index !in list.indices) { reply(AppConfig.fill("Dạ không có tin số ${index + 1} ạ.")); return }
         lastArticle = index
         val a = list[index]
-        val prompt = "Hãy kể lại thật tự nhiên, ngắn gọn trong khoảng 3 câu nội dung bài báo sau, như đang kể cho chủ nhà nghe trên xe:\nTiêu đề: ${a.title}\nNội dung: ${a.body.take(3500)}"
-        askLlm(prompt, withNews = false, fresh = true, display = "Tóm tắt tin số ${index + 1}")
+        val prompt = "Kể lại thật tự nhiên, ngắn gọn trong khoảng 3 câu nội dung bài báo sau, như đang kể cho chủ nhà nghe trên xe:\nTiêu đề: ${a.title}\nNội dung: ${a.body.take(3500)}"
+        askLlm(prompt, withNews = false, fresh = true, display = "Tóm tắt tin số ${index + 1}", model = fastOrButler())
     }
+
+    private fun fastOrButler() = if (fastReady) app.llmFast else app.butler
 
     private fun refreshNews() {
         reply(AppConfig.text("dang_tai_tin"))
@@ -152,10 +294,16 @@ class Assistant(
         }
     }
 
+    private fun numbered(list: List<Article>, withSource: Boolean = true) =
+        list.mapIndexed { i, a -> "${i + 1}. " + (if (withSource) "[${a.source}] " else "") + a.title }.joinToString("\n")
+
     // ---------------- Gemma ----------------
 
-    private fun askLlm(question: String, withNews: Boolean, fresh: Boolean = false, display: String? = null) {
-        val st = app.llm.state.value
+    private fun askLlm(
+        question: String, withNews: Boolean, fresh: Boolean = false, display: String? = null,
+        model: LlmManager = app.butler,
+    ) {
+        val st = model.state.value
         if (st !is LlmManager.State.Ready) {
             reply(
                 when (st) {
@@ -180,7 +328,7 @@ class Assistant(
             val full = StringBuilder()
             var spoken = 0
             try {
-                app.llm.ask(prompt, fresh).collect { delta ->
+                model.ask(prompt, fresh).collect { delta ->
                     full.append(delta)
                     val clean = sanitize(full.toString())
                     onText(clean)
@@ -215,6 +363,15 @@ class Assistant(
     }
 
     companion object {
+        private const val POOL = 40
+        private const val MAX_TITLE_WORDS = 20
+        private val SINGLE_PICK = Regex("\\b(chon|doc|nghe|mo) (bai|tin)\\b(?! cac)|\\bbai (ve|noi ve)")
+        private const val FAST_SYSTEM = "Bạn là bộ lọc tin tức chạy nhanh. Chỉ trả lời đúng định dạng được yêu cầu, không giải thích, không thêm chữ nào khác."
+
+        /** Lấy các số hợp lệ (1..max) từ câu trả lời của mô hình. */
+        fun parseNumbers(out: String, max: Int): List<Int> =
+            Regex("\\d{1,3}").findAll(out).map { it.value.toInt() }.filter { it in 1..max }.distinct().toList()
+
         internal val REMEMBER = Regex("^(?:hãy |em |nhờ em |em hãy )?(?:ghi nhớ|nhớ giúp(?: anh| em| tôi)?|nhớ giùm(?: anh)?|nhớ rằng|nhớ là|hãy nhớ)\\s*(?:rằng|là|giúp|nhé)?[:,]?\\s*(.+)")
 
         private val EXTRACT_SYSTEM = """

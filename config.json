@@ -1,8 +1,8 @@
 {
-  "versionCode": 4,
-  "versionName": "0.4.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.4.0.apk",
-  "notes": "Thêm bộ nhớ dài hạn: Elantra lưu các cuộc trò chuyện trong máy, tự ghi nhớ điều quan trọng về anh và nhắc lại khi liên quan. Nói \"hãy nhớ rằng...\" để dặn, \"em nhớ gì về anh\" để nghe lại.",
+  "versionCode": 5,
+  "versionName": "0.5.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.5.0.apk",
+  "notes": "Hai bộ não: Gemma E2B lo đọc báo (chọn tin theo sở thích, rút gọn tiêu đề dài, hiểu câu chọn bài và đổi chủ đề). Gemma E4B lo trò chuyện, quản gia. Cần tải thêm E4B (khoảng 3,7 GB) trên màn hình chính.",
   "sources": [
     "https://vnexpress.net/rss/tin-moi-nhat.rss",
     "https://tuoitre.vn/rss/tin-moi-nhat.rss",
