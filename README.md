@@ -7,6 +7,7 @@ tự lấy tin từ các trang báo và đọc thành tiếng, bỏ qua quảng 
 `config.json` ở nhánh `main` được app đọc mỗi lần mở:
 - `versionCode`, `versionName`, `apkUrl`, `notes`: bản APK mới nhất. Nếu `versionCode` lớn hơn bản đang cài, app hỏi rồi tải và mời cài.
 - `sources`: danh sách báo mặc định (dùng khi người dùng chưa tự sửa danh sách).
+- `settings`: giá trị mặc định cho màn hình Cấu hình (khoá giống trong `AppConfig.kt`); giá trị Duy tự lưu trong app luôn được ưu tiên.
 - `rules`: luật lọc quảng cáo bổ sung (từ khoá tiêu đề, link, đoạn văn; CSS selector cần xoá; selector thân bài).
 
 APK nằm ở nhánh `apk` (tải qua raw.githubusercontent.com).

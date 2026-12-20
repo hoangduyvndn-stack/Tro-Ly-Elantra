@@ -1,8 +1,8 @@
 {
-  "versionCode": 2,
-  "versionName": "0.2.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.2.0.apk",
-  "notes": "Đổi tên thành Trợ lý Elantra. Thêm tự cập nhật app, tự nạp danh sách báo và luật lọc quảng cáo từ mạng.",
+  "versionCode": 3,
+  "versionName": "0.3.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.3.0.apk",
+  "notes": "Thêm màn hình Cấu hình (câu nói, chữ giao diện, prompt, tính năng). Trợ lý nói chuyện như quản gia gia đình. Thêm chế độ rảnh tay khi lái xe.",
   "sources": [
     "https://vnexpress.net/rss/tin-moi-nhat.rss",
     "https://tuoitre.vn/rss/tin-moi-nhat.rss",
@@ -15,5 +15,6 @@
     "adParagraphs": [],
     "junkSelectors": [],
     "articleSelectors": []
-  }
+  },
+  "settings": {}
 }

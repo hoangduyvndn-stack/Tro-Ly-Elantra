@@ -54,6 +54,32 @@ class MainActivity : Activity(), Speaker.Listener {
     private var userLine = ""
     private var pollJob: Job? = null
     private lateinit var updater: Updater
+    private var cancelledByUser = false
+    private var isResumedNow = false
+    private var uiVersion = -1
+
+    private fun applyUiTexts() {
+        if (uiVersion == AppConfig.version) return
+        uiVersion = AppConfig.version
+        findViewById<TextView>(R.id.txtTitle).text = AppConfig.text("ui_tieu_de")
+        txtHint.text = AppConfig.text("ui_goi_y")
+        findViewById<Button>(R.id.btnConfig).text = AppConfig.text("ui_cau_hinh")
+        findViewById<Button>(R.id.btnSources).text = AppConfig.text("ui_trang_truy_cap")
+        findViewById<Button>(R.id.btnCancel).text = AppConfig.text("ui_huy")
+        findViewById<Button>(R.id.btnRepeat).text = AppConfig.text("ui_lap_lai")
+        btnPause.text = AppConfig.text(if (app.speaker.state == Speaker.State.PAUSED) "ui_tiep_tuc" else "ui_tam_dung")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isResumedNow = true
+        applyUiTexts()
+    }
+
+    override fun onPause() {
+        isResumedNow = false
+        super.onPause()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,10 +109,14 @@ class MainActivity : Activity(), Speaker.Listener {
             }
         }
         findViewById<Button>(R.id.btnCancel).setOnClickListener {
+            cancelledByUser = true
             assistant.cancel()
             controls.visibility = View.INVISIBLE
         }
         findViewById<Button>(R.id.btnRepeat).setOnClickListener { app.speaker.restart() }
+        findViewById<Button>(R.id.btnConfig).setOnClickListener {
+            startActivity(Intent(this, ConfigActivity::class.java))
+        }
         findViewById<Button>(R.id.btnSources).setOnClickListener {
             startActivity(Intent(this, SourcesActivity::class.java))
         }
@@ -102,13 +132,20 @@ class MainActivity : Activity(), Speaker.Listener {
 
         // Mỗi lần mở app: nạp tin đã lưu, rồi tự lấy tin mới từ các trang truy cập.
         updater = Updater(this)
+        RemoteConfig.loadCached(this)
+        applyUiTexts()
+        if (savedInstanceState == null && AppConfig.bool("chao_khi_mo")) {
+            userLine = ""
+            controls.visibility = View.VISIBLE
+            assistant.greet()
+        }
         scope.launch {
             app.news.loadCache()
             // Nạp cấu hình từ mạng (danh sách báo, luật lọc quảng cáo, bản APK mới)
-            RemoteConfig.loadCached(this@MainActivity)
             RemoteConfig.fetch(this@MainActivity, app.prefs.configUrl)
+            applyUiTexts()
             updater.checkAndPrompt()
-            app.news.refresh()
+            if (AppConfig.bool("tu_lay_tin") || app.news.articles.isEmpty()) app.news.refresh()
         }
         // Nạp mô hình Gemma nếu đã có trong máy
         app.llm.refreshState()
@@ -159,7 +196,9 @@ class MainActivity : Activity(), Speaker.Listener {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             toast("Máy chưa có dịch vụ nhận giọng nói của Google"); return
         }
-        assistant.cancel() // bấm micro khi đang đọc thì dừng đọc để nghe
+        cancelledByUser = true // dừng đọc để nghe, không tự bật micro lần nữa
+        assistant.cancel()
+        cancelledByUser = false
         if (recognizer == null) {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply { setRecognitionListener(recListener) }
         }
@@ -172,7 +211,7 @@ class MainActivity : Activity(), Speaker.Listener {
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         recognizer?.startListening(intent)
         setListening(true)
-        txtHint.text = "Đang nghe…"
+        txtHint.text = AppConfig.text("ui_dang_nghe")
     }
 
     private fun stopListening() {
@@ -199,7 +238,7 @@ class MainActivity : Activity(), Speaker.Listener {
             setListening(false)
             btnMic.scaleX = 1f; btnMic.scaleY = 1f
             txtHint.text = when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Em chưa nghe rõ, anh bấm micro và nói lại nhé"
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> AppConfig.text("khong_nghe_ro")
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
                     "Lỗi mạng khi nhận giọng nói. Hãy tải gói tiếng Việt offline cho Google"
                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
@@ -216,7 +255,7 @@ class MainActivity : Activity(), Speaker.Listener {
             setListening(false)
             btnMic.scaleX = 1f; btnMic.scaleY = 1f
             val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-            txtHint.text = "Bấm micro và nói. Ví dụ: “Hãy đọc tin tức”"
+            txtHint.text = AppConfig.text("ui_goi_y")
             if (text.isBlank()) return
             userLine = text
             controls.visibility = View.VISIBLE
@@ -226,7 +265,8 @@ class MainActivity : Activity(), Speaker.Listener {
     }
 
     private fun showConversation(answer: String) {
-        txtConversation.text = if (userLine.isNotBlank()) "Anh: $userLine\n\nTrợ lý: $answer" else answer
+        val ai = AppConfig.text("ui_nhan_ai")
+        txtConversation.text = if (userLine.isNotBlank()) "${AppConfig.text("ui_nhan_chu")}: $userLine\n\n$ai: $answer" else "$ai: $answer"
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
@@ -236,12 +276,17 @@ class MainActivity : Activity(), Speaker.Listener {
         when (state) {
             Speaker.State.PLAYING -> {
                 controls.visibility = View.VISIBLE
-                btnPause.text = "Tạm dừng"
+                btnPause.text = AppConfig.text("ui_tam_dung")
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
-            Speaker.State.PAUSED -> btnPause.text = "Tiếp tục"
+            Speaker.State.PAUSED -> btnPause.text = AppConfig.text("ui_tiep_tuc")
             Speaker.State.IDLE -> {
-                btnPause.text = "Tạm dừng"
+                btnPause.text = AppConfig.text("ui_tam_dung")
+                // Chế độ rảnh tay: đọc xong thì tự nghe tiếp (không áp dụng khi bấm Huỷ)
+                if (AppConfig.bool("ranh_tay") && !cancelledByUser && !listening && isResumedNow) {
+                    btnMic.postDelayed({ if (app.speaker.state == Speaker.State.IDLE && !listening) startListening() }, 600)
+                }
+                cancelledByUser = false
                 // vẫn giữ 3 nút để có thể "Lặp lại từ đầu"
                 if (!app.speaker.hasContent) controls.visibility = View.INVISIBLE
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

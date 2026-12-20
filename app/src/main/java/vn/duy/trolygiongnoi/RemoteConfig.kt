@@ -73,6 +73,7 @@ object RemoteConfig {
             r.list("adParagraphs").map { it.lowercase() }, r.list("junkSelectors"), r.list("articleSelectors"),
         )
         sources = o.list("sources").ifEmpty { null }
+        AppConfig.setRemote(o.optJSONObject("settings"))
         val apk = o.optString("apkUrl")
         update = if (apk.isNotBlank()) Update(o.optInt("versionCode"), o.optString("versionName"), apk, o.optString("notes")) else null
     }

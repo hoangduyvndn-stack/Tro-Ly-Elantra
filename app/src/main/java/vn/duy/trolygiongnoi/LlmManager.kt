@@ -43,6 +43,7 @@ class LlmManager(private val context: Context) {
     private var engine: Engine? = null
     private var conversation: Conversation? = null
     private var turns = 0
+    private var configVersion = -1
     private val lock = Mutex()
 
     val modelDir: File get() = context.getExternalFilesDir(null) ?: context.filesDir
@@ -90,8 +91,11 @@ class LlmManager(private val context: Context) {
         turns = 0
         return e.createConversation(
             ConversationConfig(
-                systemInstruction = Contents.of(SYSTEM_PROMPT),
-                samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = 0.7),
+                systemInstruction = Contents.of(AppConfig.systemPrompt()),
+                samplerConfig = SamplerConfig(
+                    topK = 40, topP = 0.95,
+                    temperature = (AppConfig.int("sang_tao", 8).coerceIn(1, 10) / 10.0).coerceAtLeast(0.1),
+                ),
             )
         )
     }
@@ -101,14 +105,15 @@ class LlmManager(private val context: Context) {
     suspend fun ask(prompt: String, fresh: Boolean = false): Flow<String> {
         val e = engine ?: throw IllegalStateException("Mô hình chưa sẵn sàng")
         val conv = lock.withLock {
-            if (fresh || turns >= MAX_TURNS || conversation == null) {
+            if (fresh || turns >= AppConfig.int("nho_hoi_thoai", 12).coerceIn(1, 40) || conversation == null || configVersion != AppConfig.version) {
+                configVersion = AppConfig.version
                 conversation?.close()
                 conversation = newConversation(e)
             }
             turns++
             conversation!!
         }
-        return conv.sendMessageAsync(prompt).map { textOf(it) }.flowOn(Dispatchers.IO)
+        return conv.sendMessageStream(prompt).map { textOf(it) }.flowOn(Dispatchers.IO)
     }
 
     fun cancel() {
@@ -188,19 +193,9 @@ class LlmManager(private val context: Context) {
 
     companion object {
         private const val TAG = "Llm"
-        private const val MAX_TURNS = 8
         const val MODEL_FILE = "gemma-4-E2B-it.litertlm"
         const val MODEL_URL =
             "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
 
-        val SYSTEM_PROMPT = """
-            Bạn là "Trợ lý Elantra", trợ lý giọng nói tiếng Việt trên điện thoại của anh Duy.
-            Câu trả lời của bạn sẽ được đọc thành tiếng, vì vậy:
-            - Trả lời bằng tiếng Việt, tự nhiên như đang nói chuyện, xưng "em" và gọi người dùng là "anh".
-            - Ngắn gọn, thường 2 đến 4 câu, trừ khi anh yêu cầu chi tiết.
-            - Không dùng markdown, dấu sao, dấu thăng, gạch đầu dòng, bảng, emoji hay đường link.
-            - Viết số và đơn vị sao cho đọc lên dễ nghe.
-            - Nếu không chắc chắn thì nói thật là không chắc.
-        """.trimIndent()
     }
 }

@@ -15,6 +15,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        AppConfig.init(this)
         prefs = Prefs(this)
         news = NewsRepository(this, prefs)
         speaker = Speaker(this, prefs)
