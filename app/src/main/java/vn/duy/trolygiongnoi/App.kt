@@ -11,6 +11,7 @@ class App : Application() {
     lateinit var news: NewsRepository; private set
     lateinit var speaker: Speaker; private set
     lateinit var llm: LlmManager; private set
+    lateinit var memory: MemoryStore; private set
 
     override fun onCreate() {
         super.onCreate()
@@ -20,6 +21,7 @@ class App : Application() {
         news = NewsRepository(this, prefs)
         speaker = Speaker(this, prefs)
         llm = LlmManager(this)
+        memory = MemoryStore(this)
     }
 
     companion object {

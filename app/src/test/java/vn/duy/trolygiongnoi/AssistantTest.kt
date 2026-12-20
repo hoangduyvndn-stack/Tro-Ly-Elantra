@@ -34,4 +34,15 @@ class AssistantTest {
         val s = Speaker.splitSentences("Câu thứ nhất khá dài đây. Câu thứ hai cũng dài vậy! Ngắn.")
         assertEquals(3, s.size)
     }
+
+    @Test fun remember() {
+        assertEquals("anh thích cà phê sữa đá", Assistant.REMEMBER.find("hãy nhớ rằng anh thích cà phê sữa đá")?.groupValues?.last())
+        assertEquals("mai anh đi Đà Lạt", Assistant.REMEMBER.find("nhớ giúp anh là mai anh đi Đà Lạt")?.groupValues?.last())
+        assertEquals(null, Assistant.REMEMBER.find("em có nhớ là hôm qua mưa không"))
+    }
+
+    @Test fun memoryWords() {
+        val w = MemoryStore.words("Anh thích nghe nhạc Trịnh khi lái xe")
+        assertTrue("nhac" in w && "trinh" in w && "anh" !in w)
+    }
 }

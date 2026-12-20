@@ -2,6 +2,7 @@ package vn.duy.trolygiongnoi
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.Normalizer
 
@@ -17,13 +18,68 @@ class Assistant(
     private val speaker get() = app.speaker
     private var job: Job? = null
     private var lastArticle = -1
+    private var extractJob: Job? = null
+    private val memory get() = app.memory
+
+    // ---------------- Bộ nhớ ----------------
+
+    private fun rememberFact(text: String) {
+        val clean = text.trim().trimEnd('.', '!', '?')
+        val fact = AppConfig.fill("{goi} {chu} dặn: ") + clean
+        memory.addFact(fact, "dan")
+        reply(AppConfig.fill("Dạ, {xung} nhớ rồi ạ: ") + clean + ".")
+    }
+
+    private fun recallFacts() {
+        val fs = memory.facts.takeLast(10)
+        if (fs.isEmpty()) {
+            reply(AppConfig.fill("Dạ, {xung} chưa ghi nhớ được gì nhiều về {goi}. {goi} cứ trò chuyện với {xung} thêm, hoặc nói: hãy nhớ rằng…, là {xung} nhớ liền ạ."))
+            return
+        }
+        reply(AppConfig.fill("Dạ, {xung} đang nhớ mấy điều này về {goi}: ") + fs.joinToString(". ") { it.text.trimEnd('.') } + ".")
+    }
+
+    /** Sau vài lượt trò chuyện, nhờ Gemma rút ra điều đáng nhớ (chạy khi đã đọc xong, không chen ngang). */
+    private fun maybeExtract() {
+        if (!AppConfig.bool("nho_dai_han")) return
+        val batch = memory.takePending(AppConfig.int("rut_ghi_nho", 3).coerceIn(1, 20)) ?: return
+        extractJob = scope.launch {
+            var done = false
+            try {
+                // đợi đọc xong câu trả lời
+                var waited = 0
+                while (speaker.state != Speaker.State.IDLE && waited < 240) { delay(500); waited++ }
+                delay(1500)
+                val known = memory.facts.takeLast(20).joinToString("\n") { "- ${it.text}" }.ifBlank { "(chưa có)" }
+                val convo = batch.joinToString("\n") { "Chủ nhà: ${it.user}\nTrợ lý: ${it.ai.take(600)}" }
+                val out = app.llm.oneShot(
+                    EXTRACT_SYSTEM.replace("{chu}", AppConfig.fill("{goi} {chu}")),
+                    "Ghi nhớ đã có:\n$known\n\nĐoạn hội thoại mới:\n$convo",
+                )
+                out.lines().map { it.trim() }
+                    .filter { it.startsWith("-") || it.startsWith("•") || it.startsWith("*") }
+                    .map { it.trimStart('-', '•', '*', ' ') }
+                    .filter { !fold(it.lowercase()).startsWith("khong") }
+                    .take(5)
+                    .forEach { memory.addFact(it, "ai") }
+                done = true
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+            } finally {
+                if (!done) memory.returnPending(batch)
+            }
+        }
+    }
 
     fun handle(utterance: String) {
         cancel()
         val q = utterance.trim().lowercase()
         val n = fold(q)
 
+        val remember = REMEMBER.find(q)
         when {
+            remember != null && remember.groupValues.last().length > 4 -> rememberFact(remember.groupValues.last())
+            Regex("(em|ban|elantra)?.*(nho|biet) (gi|nhung gi|duoc gi) ve (anh|toi|minh)").containsMatchIn(n) -> recallFacts()
             Regex("(mo|phat|bat|nghe|cho).*(nhac|bai hat)").containsMatchIn(n) -> reply(AppConfig.text("nhac_chua_co"))
             n.contains("cap nhat tin") || n.contains("lam moi tin") || n.contains("tai lai tin") -> refreshNews()
             n.matches(Regex(".*tom tat.*")) && articleNumber(q) != null -> summarize(articleNumber(q)!! - 1)
@@ -36,6 +92,7 @@ class Assistant(
     }
 
     fun cancel() {
+        extractJob?.cancel()
         job?.cancel()
         app.llm.cancel()
         speaker.cancel()
@@ -115,7 +172,8 @@ class Assistant(
                 .joinToString("\n")
             prompt = "Danh sách tin mới nhất trong máy:\n$titles\n\nChủ nhà nói: $question"
         }
-        prompt = AppConfig.contextLine() + "\n" + prompt
+        val memBlock = if (AppConfig.bool("nho_dai_han") && display == null) memory.promptBlock(question) else ""
+        prompt = AppConfig.contextLine() + "\n" + (if (memBlock.isNotEmpty()) memBlock + "\n\n" else "") + prompt
         speaker.begin(streaming = true)
         onText(display ?: "…")
         job = scope.launch {
@@ -136,6 +194,10 @@ class Assistant(
                 val clean = sanitize(full.toString())
                 if (clean.length > spoken) speaker.append(clean.substring(spoken))
                 if (clean.isBlank()) speaker.append(AppConfig.text("khong_nghe_ro"))
+                else if (display == null && AppConfig.bool("nho_dai_han")) {
+                    memory.logTurn(question, clean)
+                    maybeExtract()
+                }
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 speaker.append(AppConfig.fill("Dạ {xung} bị trục trặc chút xíu: ${t.message ?: "không rõ lỗi"}"))
@@ -153,6 +215,16 @@ class Assistant(
     }
 
     companion object {
+        internal val REMEMBER = Regex("^(?:hãy |em |nhờ em |em hãy )?(?:ghi nhớ|nhớ giúp(?: anh| em| tôi)?|nhớ giùm(?: anh)?|nhớ rằng|nhớ là|hãy nhớ)\\s*(?:rằng|là|giúp|nhé)?[:,]?\\s*(.+)")
+
+        private val EXTRACT_SYSTEM = """
+            Bạn là bộ phận ghi nhớ của một trợ lý gia đình. Đọc đoạn hội thoại và rút ra những thông tin lâu dài, đáng nhớ về {chu}:
+            sở thích, thói quen, gu nhạc, món ăn, gia đình, bạn bè, công việc, xe cộ, sức khoẻ, kế hoạch, lịch hẹn, điều không thích.
+            Bỏ qua: tin tức, câu hỏi thông thường, chuyện vặt chỉ đúng lúc đó, điều đã có trong "Ghi nhớ đã có".
+            Mỗi ghi nhớ một dòng, bắt đầu bằng "- ", ngắn gọn, viết ở ngôi thứ ba (ví dụ: "- {chu} thích nghe nhạc Trịnh khi lái xe đêm").
+            Nếu không có gì mới đáng nhớ thì chỉ trả lời đúng một từ: KHONG
+        """.trimIndent()
+
 
         private val NUMBER_WORDS = mapOf(
             "một" to 1, "mốt" to 1, "đầu tiên" to 1, "hai" to 2, "ba" to 3, "bốn" to 4, "tư" to 4,

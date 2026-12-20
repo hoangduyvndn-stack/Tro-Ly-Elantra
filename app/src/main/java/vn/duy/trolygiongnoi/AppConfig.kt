@@ -93,6 +93,10 @@ object AppConfig {
         Field("so_tieu_de", G_FEAT, "Số tiêu đề đọc mỗi lần", "10", Type.NUMBER),
         Field("doc_ten_bao", G_FEAT, "Đọc tên báo trước mỗi tiêu đề", "true", Type.BOOL),
         Field("tu_lay_tin", G_FEAT, "Tự lấy tin mới khi mở app", "true", Type.BOOL),
+        Field("nho_dai_han", G_FEAT, "Bộ nhớ dài hạn (nhớ chuyện cũ giữa các lần mở app)", "true", Type.BOOL,
+            "{ten} lưu mọi cuộc trò chuyện trong máy, tự ghi nhớ điều quan trọng về {goi} và nhắc lại khi liên quan"),
+        Field("rut_ghi_nho", G_FEAT, "Tự rút ghi nhớ sau mỗi bao nhiêu lượt trò chuyện", "3", Type.NUMBER,
+            "Rút thường xuyên thì nhớ nhanh hơn nhưng tốn pin hơn một chút"),
         Field("nho_hoi_thoai", G_FEAT, "Số lượt hội thoại AI còn nhớ", "12", Type.NUMBER, "Nhiều hơn thì nhớ lâu hơn nhưng chậm hơn"),
     )
 

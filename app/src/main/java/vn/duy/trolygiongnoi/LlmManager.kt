@@ -118,6 +118,29 @@ class LlmManager(private val context: Context) {
 
     fun cancel() {
         runCatching { conversation?.cancelProcess() }
+        runCatching { sideConversation?.cancelProcess() }
+    }
+
+    @Volatile private var sideConversation: Conversation? = null
+
+    /** Chạy một yêu cầu riêng (không lẫn vào hội thoại chính), ví dụ rút ghi nhớ. */
+    suspend fun oneShot(system: String, prompt: String): String = withContext(Dispatchers.IO) {
+        val e = engine ?: throw IllegalStateException("Mô hình chưa sẵn sàng")
+        val conv = lock.withLock {
+            e.createConversation(
+                ConversationConfig(
+                    systemInstruction = Contents.of(system),
+                    samplerConfig = SamplerConfig(topK = 20, topP = 0.9, temperature = 0.2),
+                )
+            )
+        }
+        sideConversation = conv
+        try {
+            textOf(conv.sendMessage(prompt))
+        } finally {
+            sideConversation = null
+            runCatching { conv.close() }
+        }
     }
 
     private fun textOf(m: Message): String =

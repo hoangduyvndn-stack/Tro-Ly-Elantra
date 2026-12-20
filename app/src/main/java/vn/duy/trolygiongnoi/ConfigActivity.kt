@@ -68,6 +68,20 @@ class ConfigActivity : Activity() {
             addField(body, f)
         }
 
+        // ---- Bộ nhớ ----
+        body.addView(TextView(this).apply {
+            text = "Bộ nhớ của trợ lý"
+            textSize = 18f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, px(22), 0, px(4))
+        })
+        memoryInfo = muted("")
+        body.addView(memoryInfo)
+        updateMemoryInfo()
+        body.addView(button("Xem / xoá từng ghi nhớ") { showFacts() }.withTopMargin())
+        body.addView(button("Thêm ghi nhớ") { addFactDialog() }.withTopMargin())
+        body.addView(button("Xoá toàn bộ bộ nhớ") { confirmClearMemory() }.withTopMargin())
+
         body.addView(button("Nghe thử câu chào") {
             save(silent = true)
             (application as App).speaker.say(AppConfig.text("loi_chao"))
@@ -138,6 +152,59 @@ class ConfigActivity : Activity() {
             .setTitle("Khôi phục mặc định?")
             .setMessage("Mọi chỉnh sửa trong màn hình này sẽ mất.")
             .setPositiveButton("Khôi phục") { _, _ -> AppConfig.resetAll(); recreate() }
+            .setNegativeButton("Thôi", null)
+            .show()
+    }
+
+    private lateinit var memoryInfo: TextView
+    private val memory get() = (application as App).memory
+
+    private fun updateMemoryInfo() {
+        val kb = memory.logSizeBytes() / 1024
+        memoryInfo.text = "Đang nhớ ${memory.facts.size} điều về chủ nhà, đã lưu ${memory.turnCount()} lượt trò chuyện ($kb KB). " +
+            "Tất cả chỉ nằm trong điện thoại này."
+    }
+
+    private fun showFacts() {
+        val fs = memory.facts
+        if (fs.isEmpty()) { Toast.makeText(this, "Chưa có ghi nhớ nào", Toast.LENGTH_SHORT).show(); return }
+        val df = java.text.SimpleDateFormat("dd/MM", java.util.Locale.getDefault())
+        val items = fs.map { "${df.format(java.util.Date(it.time))} · ${it.text}" }.reversed().toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Bấm vào ghi nhớ để xoá")
+            .setItems(items) { _, which ->
+                val idx = fs.size - 1 - which
+                AlertDialog.Builder(this)
+                    .setMessage("Xoá ghi nhớ này?\n\n${fs[idx].text}")
+                    .setPositiveButton("Xoá") { _, _ -> memory.removeFact(idx); updateMemoryInfo(); showFacts() }
+                    .setNegativeButton("Thôi", null)
+                    .show()
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun addFactDialog() {
+        val edit = EditText(this).apply {
+            hint = AppConfig.fill("Ví dụ: {goi} thích cà phê sữa đá, không thích nhạc quá ồn")
+            setPadding(px(16), px(12), px(16), px(12))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Thêm ghi nhớ")
+            .setView(edit)
+            .setPositiveButton("Lưu") { _, _ ->
+                if (memory.addFact(edit.text.toString(), "dan")) updateMemoryInfo()
+                else Toast.makeText(this, "Ghi nhớ quá ngắn", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Thôi", null)
+            .show()
+    }
+
+    private fun confirmClearMemory() {
+        AlertDialog.Builder(this)
+            .setTitle("Xoá toàn bộ bộ nhớ?")
+            .setMessage("Mọi ghi nhớ và lịch sử trò chuyện sẽ bị xoá vĩnh viễn.")
+            .setPositiveButton("Xoá hết") { _, _ -> memory.clearAll(); updateMemoryInfo() }
             .setNegativeButton("Thôi", null)
             .show()
     }
