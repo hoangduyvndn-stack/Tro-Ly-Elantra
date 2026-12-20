@@ -13,8 +13,8 @@ android {
         applicationId = "vn.duy.trolygiongnoi"
         minSdk = 31
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.7.0"
+        versionCode = 8
+        versionName = "0.8.0"
         buildConfigField("String", "CONFIG_URL", "\"https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/main/config.json\"")
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -44,7 +44,13 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { buildConfig = true }
-    packaging { jniLibs { useLegacyPackaging = false } }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+            pickFirsts += listOf("lib/arm64-v8a/libonnxruntime.so")
+        }
+    }
+    androidResources { noCompress += listOf("onnx") }
 }
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
@@ -54,5 +60,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.jsoup:jsoup:1.21.2")
     implementation("androidx.core:core:1.15.0")
+    // sherpa-onnx: nghe từ khoá "Elantra" + nhận dạng giọng chủ nhà (tải bằng scripts/fetch-deps.sh)
+    implementation(files("libs/sherpa-onnx-1.13.8.aar"))
 }
 dependencies { testImplementation("junit:junit:4.13.2") }

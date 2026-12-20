@@ -1,8 +1,8 @@
 {
-  "versionCode": 7,
-  "versionName": "0.7.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.7.0.apk",
-  "notes": "Kết nối Bluetooth xe: tự mở app và chào khi lên xe, nhạc tự nhỏ lại khi Elantra nói. Máy nóng thì tự chuyển sang E2B. Tự tải sẵn tin khi mở app, khi có mạng trở lại và khi lên xe.",
+  "versionCode": 8,
+  "versionName": "0.8.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.8.0.apk",
+  "notes": "Gọi rảnh tay: nói \"Elantra ơi\", \"Này Elantra\", \"Wake up Elantra\" để gọi; \"Stop Elantra\" hoặc \"Elantra tắt\" để huỷ. Thêm mục Huấn luyện giọng nói trong Cấu hình để chỉ giọng anh mới gọi được.",
   "sources": [
     "https://vnexpress.net/rss/tin-moi-nhat.rss",
     "https://tuoitre.vn/rss/tin-moi-nhat.rss",

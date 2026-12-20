@@ -9,3 +9,4 @@
 -keep class kotlin.reflect.** { *; }
 -keep class org.jsoup.** { *; }
 -dontwarn org.jsoup.**
+-keep class com.k2fsa.sherpa.onnx.** { *; }

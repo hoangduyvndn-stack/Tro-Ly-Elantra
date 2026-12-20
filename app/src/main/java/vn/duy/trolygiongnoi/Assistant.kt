@@ -453,6 +453,10 @@ class Assistant(
         private val SINGLE_PICK = Regex("\\b(chon|doc|nghe|mo) (bai|tin)\\b(?! cac)|\\bbai (ve|noi ve)")
         private const val FAST_SYSTEM = "Bạn là bộ lọc tin tức chạy nhanh. Chỉ trả lời đúng định dạng được yêu cầu, không giải thích, không thêm chữ nào khác."
 
+        private val STOP = Regex("^(stop|dung|tat|thoi|huy|im)( lai| di| nha| nhe)?( (e ?lan ?tra|elantra|em))?$|(e ?lan ?tra|elantra) (tat|stop|dung|thoi|im|huy)|(stop|tat|dung) (e ?lan ?tra|elantra)")
+
+        fun isStop(text: String) = STOP.containsMatchIn(fold(text.lowercase()).trim().trimEnd('.', '!'))
+
         /** Lấy các số hợp lệ (1..max) từ câu trả lời của mô hình. */
         fun parseNumbers(out: String, max: Int): List<Int> =
             Regex("\\d{1,3}").findAll(out).map { it.value.toInt() }.filter { it in 1..max }.distinct().toList()

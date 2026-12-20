@@ -68,6 +68,16 @@ class ConfigActivity : Activity() {
             addField(body, f)
         }
 
+        // ---- Giọng nói ----
+        body.addView(TextView(this).apply {
+            text = "Giọng nói"
+            textSize = 18f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, px(22), 0, px(4))
+        })
+        body.addView(muted(if ((application as App).voice.enrolled) "Đã huấn luyện giọng anh." else "Chưa huấn luyện giọng."))
+        body.addView(button("Huấn luyện giọng nói") { startActivity(Intent(this, VoiceTrainingActivity::class.java)) }.withTopMargin())
+
         // ---- Bluetooth xe ----
         body.addView(TextView(this).apply {
             text = "Bluetooth xe"
@@ -148,6 +158,7 @@ class ConfigActivity : Activity() {
 
     private fun save(silent: Boolean = false) {
         AppConfig.save(inputs.mapValues { it.value() })
+        if (AppConfig.bool("goi_bang_giong")) WakeService.start(this) else WakeService.stop(this)
         // Hội thoại AI tự làm mới với prompt mới ở câu hỏi kế tiếp (theo AppConfig.version)
         if (!silent) {
             Toast.makeText(this, "Đã lưu cấu hình", Toast.LENGTH_SHORT).show()

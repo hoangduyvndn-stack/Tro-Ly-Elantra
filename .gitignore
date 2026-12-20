@@ -8,3 +8,4 @@ keystore.properties
 *.keystore
 *.apk
 .idea/
+app/libs/*.aar

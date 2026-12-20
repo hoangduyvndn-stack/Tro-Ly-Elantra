@@ -68,7 +68,26 @@ class MainActivity : Activity(), Speaker.Listener {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra(Car.EXTRA_FROM_CAR, false)) greetCar()
+        if (intent.getBooleanExtra(EXTRA_WAKE, false)) startListening()
+        else if (intent.getBooleanExtra(Car.EXTRA_FROM_CAR, false)) greetCar()
+    }
+
+    /** Bộ nghe nền vừa nghe thấy "Elantra ơi" hoặc "Stop Elantra". */
+    fun onWakeKeyword(kind: WakeEngine.Kind) {
+        if (kind == WakeEngine.Kind.STOP) { stopSession(); return }
+        if (listening) return
+        WakeService.beep(this)
+        btnMic.postDelayed({ startListening() }, 200)
+    }
+
+    /** "Stop Elantra" / "Elantra tắt": huỷ phiên gọi (kể cả khi gọi nhầm). */
+    private fun stopSession() {
+        cancelledByUser = true
+        if (listening) { recognizer?.cancel(); setListening(false) }
+        assistant.cancel()
+        controls.visibility = View.INVISIBLE
+        txtHint.text = AppConfig.text("ui_goi_y")
+        cancelledByUser = false
     }
 
     private fun greetCar() {
@@ -79,11 +98,13 @@ class MainActivity : Activity(), Speaker.Listener {
 
     override fun onResume() {
         super.onResume()
+        foreground = this
         isResumedNow = true
         applyUiTexts()
     }
 
     override fun onPause() {
+        if (foreground === this) foreground = null
         isResumedNow = false
         super.onPause()
     }
@@ -134,7 +155,11 @@ class MainActivity : Activity(), Speaker.Listener {
         updater = Updater(this)
         RemoteConfig.loadCached(this)
         applyUiTexts()
-        if (intent?.getBooleanExtra(Car.EXTRA_FROM_CAR, false) == true) greetCar()
+        if (AppConfig.bool("goi_bang_giong") && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            WakeService.start(this)
+        }
+        if (intent?.getBooleanExtra(EXTRA_WAKE, false) == true) btnMic.post { startListening() }
+        else if (intent?.getBooleanExtra(Car.EXTRA_FROM_CAR, false) == true) greetCar()
         else if (savedInstanceState == null && AppConfig.bool("chao_khi_mo")) {
             userLine = ""
             controls.visibility = View.VISIBLE
@@ -306,6 +331,12 @@ class MainActivity : Activity(), Speaker.Listener {
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            .apply {
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(VoiceTraining.COMMANDS + listOf(AppConfig.raw("ten"))))
+                }
+            }
+        app.wake.pause() // nhường micro cho bộ nhận giọng
         app.speaker.requestFocus(exclusive = true) // tạm dừng nhạc để nghe rõ
         recognizer?.startListening(intent)
         setListening(true)
@@ -320,6 +351,7 @@ class MainActivity : Activity(), Speaker.Listener {
     private fun setListening(on: Boolean) {
         listening = on
         if (!on && app.speaker.state == Speaker.State.IDLE) app.speaker.abandonFocus()
+        if (!on) app.wake.resume()
         btnMic.isSelected = on
         if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -353,9 +385,11 @@ class MainActivity : Activity(), Speaker.Listener {
         override fun onResults(results: Bundle?) {
             setListening(false)
             btnMic.scaleX = 1f; btnMic.scaleY = 1f
-            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            val raw = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            val text = app.voice.correct(raw)
             txtHint.text = AppConfig.text("ui_goi_y")
             if (text.isBlank()) return
+            if (Assistant.isStop(text)) { stopSession(); return }
             userLine = text
             controls.visibility = View.VISIBLE
             assistant.handle(text)
@@ -374,12 +408,14 @@ class MainActivity : Activity(), Speaker.Listener {
     override fun onStateChanged(state: Speaker.State) {
         when (state) {
             Speaker.State.PLAYING -> {
+                app.wake.speakingGuard = true
                 controls.visibility = View.VISIBLE
                 btnPause.text = AppConfig.text("ui_tam_dung")
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
             Speaker.State.PAUSED -> btnPause.text = AppConfig.text("ui_tiep_tuc")
             Speaker.State.IDLE -> {
+                app.wake.speakingGuard = false
                 btnPause.text = AppConfig.text("ui_tam_dung")
                 // Chế độ rảnh tay: đọc xong thì tự nghe tiếp (không áp dụng khi bấm Huỷ)
                 if (AppConfig.bool("ranh_tay") && !cancelledByUser && !listening && isResumedNow) {
@@ -420,6 +456,8 @@ class MainActivity : Activity(), Speaker.Listener {
     }
 
     companion object {
+        const val EXTRA_WAKE = "wake"
+        @Volatile var foreground: MainActivity? = null
         private const val REQ_AUDIO = 1
         private const val REQ_PICK_MODEL = 2
         private val TIME = SimpleDateFormat("HH:mm", Locale.getDefault())

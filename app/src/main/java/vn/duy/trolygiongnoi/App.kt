@@ -23,6 +23,8 @@ class App : Application() {
             return if (llmSmart.state.value is LlmManager.State.Ready || !fastOk) llmSmart else llmFast
         }
     lateinit var thermal: ThermalGuard; private set
+    lateinit var voice: VoiceProfile; private set
+    lateinit var wake: WakeEngine; private set
     lateinit var memory: MemoryStore; private set
 
     override fun onCreate() {
@@ -36,6 +38,8 @@ class App : Application() {
         llmSmart = LlmManager(this, LlmManager.E4B)
         memory = MemoryStore(this)
         thermal = ThermalGuard(this).also { it.start() }
+        voice = VoiceProfile(this)
+        wake = WakeEngine(this, voice)
         NetworkWatcher(this).start()
     }
 

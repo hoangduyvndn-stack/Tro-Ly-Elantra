@@ -15,4 +15,5 @@ APK nằm ở nhánh `apk` (tải qua raw.githubusercontent.com).
 ## Build
 Cần Android SDK 36 và JDK 17 trở lên. Khoá ký (`release.jks`, `keystore.properties`) không nằm trong kho này.
 
+    ./scripts/fetch-deps.sh   # tải thư viện sherpa-onnx (nghe "Elantra ơi", nhận dạng giọng)
     ./gradlew assembleRelease
