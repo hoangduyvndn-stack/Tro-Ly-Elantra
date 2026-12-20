@@ -138,7 +138,14 @@ class MainActivity : Activity(), Speaker.Listener {
         foreground = this
         isResumedNow = true
         applyUiTexts()
+        // Anh vừa đổi chế độ mô hình trong Cấu hình: nạp / giải phóng cho khớp
+        if (lastModelMode != null && lastModelMode != app.modelMode) {
+            lastModelMode = app.modelMode
+            scope.launch { app.applyModelMode() }
+        }
     }
+
+    private var lastModelMode: String? = null
 
     override fun onPause() {
         hudJob?.cancel()
@@ -226,10 +233,12 @@ class MainActivity : Activity(), Speaker.Listener {
         // Nạp lần lượt: E2B trước (đọc báo), rồi E4B (quản gia), tránh nạp cùng lúc gây nóng máy
         scope.launch {
             for (row in modelRows) {
+                if (!app.isEnabled(row.llm)) { row.llm.release(); continue } // anh chọn không dùng mô hình này
                 row.llm.refreshState()
                 if (app.prefs.downloadId(row.llm.spec.id) >= 0) row.watchDownload()
                 else row.llm.initialize()
             }
+            lastModelMode = app.modelMode
         }
 
         val missing = listOf(
@@ -254,7 +263,7 @@ class MainActivity : Activity(), Speaker.Listener {
                         .joinToString("\n") + (app.speaker.initError?.let { "\n$it" } ?: "") +
                         (if (app.thermal.hot.value) "\nMáy đang nóng (${app.thermal.batteryTemp.toInt()}°C): tạm dùng E2B cho mát" else "")
                     modelRows.forEach { it.render() }
-                    modelPanel.visibility = if (modelRows.any { it.needsAction() }) View.VISIBLE else View.GONE
+                    modelPanel.visibility = if (modelRows.any { it.needsAction() && app.isEnabled(it.llm) }) View.VISIBLE else View.GONE
                 }
         }
     }
@@ -265,6 +274,7 @@ class MainActivity : Activity(), Speaker.Listener {
         is LlmManager.State.Loading -> "đang khởi động…"
         is LlmManager.State.Ready -> "sẵn sàng (${l.backend})"
         is LlmManager.State.Error -> l.message
+        is LlmManager.State.Off -> "đang tắt (chọn trong Cấu hình)"
     }
 
     /** Một dòng tải / chọn file cho mỗi mô hình. */
@@ -309,7 +319,7 @@ class MainActivity : Activity(), Speaker.Listener {
 
         fun render() {
             val st = llm.state.value
-            box.visibility = if (needsAction()) View.VISIBLE else View.GONE
+            box.visibility = if (needsAction() && app.isEnabled(llm)) View.VISIBLE else View.GONE
             val downloading = st is LlmManager.State.Downloading
             progress.visibility = if (downloading) View.VISIBLE else View.GONE
             if (st is LlmManager.State.Downloading) progress.progress = (st.progress * 1000).toInt()

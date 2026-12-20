@@ -15,13 +15,39 @@ class App : Application() {
     /** E4B: quản gia, trò chuyện, suy luận */
     lateinit var llmSmart: LlmManager; private set
 
+    /** Chế độ mô hình anh chọn trong Cấu hình: "hybrid" (cả hai), "e2b" hoặc "e4b". */
+    val modelMode: String get() = AppConfig.raw("mo_hinh").trim().lowercase().ifBlank { "hybrid" }
+
+    fun isEnabled(l: LlmManager) = when (modelMode) {
+        "e2b" -> l === llmFast
+        "e4b" -> l === llmSmart
+        else -> true
+    }
+
+    /** Mô hình cho việc nhanh (đọc báo, chọn tin, rút ghi nhớ). Chỉ dùng E4B thì E4B làm luôn. */
+    val fast: LlmManager get() = if (modelMode == "e4b") llmSmart else llmFast
+
     /** Mô hình cho vai quản gia: E4B nếu sẵn sàng, không thì tạm dùng E2B. */
     val butler: LlmManager
         get() {
+            when (modelMode) {
+                "e2b" -> return llmFast
+                "e4b" -> return llmSmart
+            }
             val fastOk = llmFast.state.value is LlmManager.State.Ready
             if (fastOk && thermal.hot.value) return llmFast // máy nóng: dùng E2B nhẹ hơn
             return if (llmSmart.state.value is LlmManager.State.Ready || !fastOk) llmSmart else llmFast
         }
+
+    /** Nạp mô hình được chọn, giải phóng mô hình bị tắt. Nạp lần lượt để máy không nóng. */
+    suspend fun applyModelMode() {
+        for (l in listOf(llmFast, llmSmart)) {
+            if (isEnabled(l)) {
+                if (l.state.value is LlmManager.State.Off) l.refreshState()
+                if (l.state.value !is LlmManager.State.Downloading) l.initialize()
+            } else if (l.state.value !is LlmManager.State.Off && l.state.value !is LlmManager.State.Downloading) l.release()
+        }
+    }
     lateinit var thermal: ThermalGuard; private set
     lateinit var voice: VoiceProfile; private set
     lateinit var wake: WakeEngine; private set

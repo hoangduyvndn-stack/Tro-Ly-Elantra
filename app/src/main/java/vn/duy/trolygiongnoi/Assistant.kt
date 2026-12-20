@@ -165,7 +165,7 @@ class Assistant(
     /** E2B tách nhanh địa danh và từ khoá tìm kiếm từ câu hỏi. */
     private suspend fun extractQuery(utterance: String): Pair<String?, String> {
         if (fastReady) runCatching {
-            val out = app.llmFast.oneShot(
+            val out = app.fast.oneShot(
                 FAST_SYSTEM,
                 "Câu hỏi của chủ nhà: \"$utterance\"\nTrả về đúng 2 dòng:\nNOI: <địa danh, tên đường hoặc khu vực được nhắc tới; nếu không có ghi KHONG>\nTIM: <truy vấn tìm kiếm ngắn gọn bằng tiếng Việt>",
                 maxTokens = 60,
@@ -263,7 +263,7 @@ class Assistant(
     private var shortTitles: Map<String, String> = emptyMap()
     private var newsMode = false
 
-    private val fastReady get() = app.llmFast.state.value is LlmManager.State.Ready
+    private val fastReady get() = app.fast.state.value is LlmManager.State.Ready
     private fun headlineCount() = AppConfig.int("so_tieu_de", 10).coerceIn(1, 30)
     private fun pool() = app.news.articles.take(POOL)
 
@@ -300,7 +300,7 @@ class Assistant(
                 val prompt = "Sở thích của chủ nhà:\n${interests()}\n\nDanh sách tin mới:\n${numbered(pool)}\n\n" +
                     "Chọn đúng $count tin phù hợp nhất với sở thích trên, ưu tiên tin mới và quan trọng, tránh trùng nội dung. " +
                     "Chỉ trả về các số thứ tự, cách nhau bằng dấu phẩy, xếp từ phù hợp nhất."
-                parseNumbers(app.llmFast.oneShot(FAST_SYSTEM, prompt, maxTokens = 80), pool.size)
+                parseNumbers(app.fast.oneShot(FAST_SYSTEM, prompt, maxTokens = 80), pool.size)
             }.getOrDefault(emptyList())
             val chosen = (picked.map { pool[it - 1] } + pool).distinct().take(count)
             speakListSuspend(chosen, AppConfig.text("tin_mo_dau", "n" to chosen.size))
@@ -324,7 +324,7 @@ class Assistant(
             val picked = runCatching {
                 val prompt = "Danh sách tin:\n${numbered(pool)}\n\nChủ nhà nói: \"$utterance\"\n" +
                     "Chọn tối đa ${headlineCount()} tin đúng chủ đề chủ nhà muốn. Chỉ trả về các số thứ tự cách nhau bằng dấu phẩy. Nếu không có tin nào phù hợp thì trả về 0."
-                parseNumbers(app.llmFast.oneShot(FAST_SYSTEM, prompt, maxTokens = 80), pool.size)
+                parseNumbers(app.fast.oneShot(FAST_SYSTEM, prompt, maxTokens = 80), pool.size)
             }.getOrDefault(emptyList())
             // Gộp với kết quả dò theo từ khoá (phòng khi E2B chọn sót hoặc trả lời sai định dạng)
             val chosen = (picked.map { pool[it - 1] } + byWords).distinct().take(headlineCount())
@@ -351,7 +351,7 @@ class Assistant(
                 val list = currentList.ifEmpty { pool() }
                 val prompt = "Danh sách tin:\n${numbered(list)}\n\nChủ nhà nói: \"$utterance\"\n" +
                     "Chủ nhà muốn nghe tin số mấy? Chỉ trả về đúng một số. Nếu không khớp tin nào thì trả về 0."
-                val n = parseNumbers(app.llmFast.oneShot(FAST_SYSTEM, prompt, maxTokens = 8), list.size).firstOrNull()
+                val n = parseNumbers(app.fast.oneShot(FAST_SYSTEM, prompt, maxTokens = 8), list.size).firstOrNull()
                 if (n != null) list[n - 1] else null
             }.getOrNull()
             if (idx == null) {
@@ -372,7 +372,7 @@ class Assistant(
         runCatching {
             val prompt = "Rút gọn mỗi tiêu đề sau còn dưới $MAX_TITLE_WORDS từ, giữ ý chính, viết tự nhiên để đọc to. " +
                 "Mỗi dòng đúng dạng: số. tiêu đề rút gọn\n" + numbered(long, withSource = false)
-            val out = app.llmFast.oneShot(FAST_SYSTEM, prompt, maxTokens = 50 * long.size)
+            val out = app.fast.oneShot(FAST_SYSTEM, prompt, maxTokens = 50 * long.size)
             val map = shortTitles.toMutableMap()
             Regex("(?m)^\\s*(\\d{1,2})[.):-]\\s*(.+)$").findAll(out).forEach { m ->
                 val i = m.groupValues[1].toInt() - 1
@@ -440,7 +440,7 @@ class Assistant(
         askLlm(prompt, withNews = false, fresh = true, display = "Tóm tắt tin số ${index + 1}", model = fastOrButler())
     }
 
-    private fun fastOrButler() = if (fastReady) app.llmFast else app.butler
+    private fun fastOrButler() = if (fastReady) app.fast else app.butler
 
     private fun refreshNews() {
         reply(AppConfig.text("dang_tai_tin"))
@@ -492,10 +492,11 @@ class Assistant(
                 if (fetch != null) {
                     val data = runCatching { fetch() }.getOrDefault("").trim()
                     prompt = if (data.isBlank())
-                        "(Tra cứu trên mạng không có kết quả — có thể mất mạng. Hãy nói thật với chủ nhà là chưa tra được.)\n$prompt"
+                        "(Lúc này không tra được trên mạng. Hãy trả lời ngay bằng hiểu biết sẵn có của bạn, ngắn gọn, đúng trọng tâm. " +
+                            "Chỉ khi thông tin có thể đã thay đổi theo ngày (giá cả, thời tiết, tin tức) thì nói thêm đúng một câu ngắn là chưa kiểm tra được trên mạng.)\n$prompt"
                     else "Thông tin vừa tra cứu trên mạng lúc ${tools.stamp()}:\n$data\n\n" +
                         "Dựa vào thông tin trên để trả lời. Nói rõ là theo thông tin lúc mấy giờ, từ nguồn nào. " +
-                        "Chỉ dùng những gì có trong thông tin, không đủ thì nói thật.\n$prompt"
+                        "Ưu tiên thông tin vừa tra; nếu chưa đủ thì bổ sung bằng hiểu biết của bạn. Trả lời gọn, vào thẳng ý chính.\n$prompt"
                 }
                 model.ask(prompt, fresh).collect { delta ->
                     full.append(delta)
@@ -531,7 +532,7 @@ class Assistant(
     fun greet(car: Boolean = false) {
         cancel()
         val key = if (car) "chao_len_xe" else "loi_chao"
-        val llm = app.llmFast
+        val llm = app.fast
         val st = llm.state.value
         if (st !is LlmManager.State.Ready && st !is LlmManager.State.Loading) { reply(AppConfig.text(key)); return }
         onText("…")

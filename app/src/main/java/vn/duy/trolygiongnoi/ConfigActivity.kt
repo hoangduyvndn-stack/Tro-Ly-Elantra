@@ -124,6 +124,21 @@ class ConfigActivity : Activity() {
 
     private fun addField(parent: LinearLayout, f: AppConfig.Field) {
         val value = AppConfig.raw(f.key)
+        if (f.type == AppConfig.Type.CHOICE) {
+            parent.addView(TextView(this).apply { text = f.label; textSize = 14f; setPadding(0, px(12), 0, px(4)) })
+            val group = android.widget.RadioGroup(this)
+            f.options.forEachIndexed { i, (v, label) ->
+                group.addView(android.widget.RadioButton(this).apply {
+                    id = View.generateViewId(); tag = v; text = label; textSize = 15f
+                    setTextColor(getColor(R.color.text))
+                    isChecked = v == value.trim().lowercase() || (i == 0 && f.options.none { it.first == value.trim().lowercase() })
+                })
+            }
+            parent.addView(group)
+            if (f.help.isNotBlank()) parent.addView(muted(AppConfig.fill(f.help)))
+            inputs[f.key] = { group.findViewById<View>(group.checkedRadioButtonId)?.tag?.toString() ?: f.default }
+            return
+        }
         if (f.type == AppConfig.Type.BOOL) {
             val sw = Switch(this).apply {
                 text = f.label

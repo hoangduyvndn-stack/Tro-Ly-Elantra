@@ -1,8 +1,8 @@
 {
-  "versionCode": 12,
-  "versionName": "0.11.1",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.11.1.apk",
-  "notes": "Nói dừng lại là dừng, bỏ tên tác giả và giờ đăng, hiểu lời dặn, câu hỏi thường không bị hiểu nhầm thành đọc báo.",
+  "versionCode": 13,
+  "versionName": "0.12.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.12.0.apk",
+  "notes": "Chọn mô hình E2B, E4B hoặc kết hợp; trả lời gọn hơn; tra cứu mạng có nhiều nguồn dự phòng.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",

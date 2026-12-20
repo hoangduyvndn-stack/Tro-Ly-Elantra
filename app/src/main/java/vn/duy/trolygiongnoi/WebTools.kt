@@ -187,15 +187,11 @@ class WebTools(private val context: Context) {
 
     suspend fun search(query: String, readPages: Int = 2): String = withContext(Dispatchers.IO) {
         runCatching {
-            val html = Jsoup.connect("https://html.duckduckgo.com/html/")
-                .userAgent(UA).timeout(12_000).data("q", query).data("kl", "vn-vi").post()
-            val results = html.select("div.result").filterNot { it.hasClass("result--ad") }.take(6).mapNotNull { r ->
-                val a = r.selectFirst("a.result__a") ?: return@mapNotNull null
-                var href = a.attr("href")
-                Regex("uddg=([^&]+)").find(href)?.let { href = URLDecoder.decode(it.groupValues[1], "UTF-8") }
-                if (href.startsWith("//")) href = "https:$href"
-                Triple(a.text(), r.selectFirst(".result__snippet")?.text().orEmpty(), href)
-            }
+            // Thử lần lượt: DuckDuckGo, DuckDuckGo Lite, Bing (máy chủ tìm kiếm hay chặn tạm thời một bên)
+            val results = runCatching { ddg(query) }.getOrDefault(emptyList()).ifEmpty {
+                runCatching { ddgLite(query) }.getOrDefault(emptyList())
+            }.ifEmpty { runCatching { bing(query) }.getOrDefault(emptyList()) }
+            Log.i(TAG, "search '$query': ${results.size} kết quả")
             val sb = StringBuilder()
             results.forEach { (t, s, _) -> sb.append("- $t: $s\n") }
             results.take(readPages).forEach { (t, _, url) ->
@@ -209,6 +205,37 @@ class WebTools(private val context: Context) {
             }
             sb.toString()
         }.onFailure { Log.w(TAG, "search", it) }.getOrDefault("")
+    }
+
+    private fun ddg(query: String): List<Triple<String, String, String>> {
+        val html = Jsoup.connect("https://html.duckduckgo.com/html/")
+            .userAgent(UA).timeout(12_000).data("q", query).data("kl", "vn-vi").post()
+        return html.select("div.result").filterNot { it.hasClass("result--ad") }.take(6).mapNotNull { r ->
+            val a = r.selectFirst("a.result__a") ?: return@mapNotNull null
+            Triple(a.text(), r.selectFirst(".result__snippet")?.text().orEmpty(), unwrap(a.attr("href")))
+        }
+    }
+
+    private fun ddgLite(query: String): List<Triple<String, String, String>> {
+        val d = Jsoup.parse(get("https://lite.duckduckgo.com/lite/?kl=vn-vi&q=${enc(query)}"))
+        val links = d.select("a.result-link")
+        val snippets = d.select("td.result-snippet")
+        return links.take(6).mapIndexed { i, a -> Triple(a.text(), snippets.getOrNull(i)?.text().orEmpty(), unwrap(a.attr("href"))) }
+    }
+
+    private fun bing(query: String): List<Triple<String, String, String>> {
+        val d = Jsoup.parse(get("https://www.bing.com/search?setlang=vi&cc=VN&q=${enc(query)}"))
+        return d.select("li.b_algo").take(6).mapNotNull { r ->
+            val a = r.selectFirst("h2 a") ?: return@mapNotNull null
+            Triple(a.text(), r.selectFirst(".b_caption p, p")?.text().orEmpty(), a.attr("href"))
+        }
+    }
+
+    private fun unwrap(h: String): String {
+        var href = h
+        Regex("uddg=([^&]+)").find(href)?.let { href = URLDecoder.decode(it.groupValues[1], "UTF-8") }
+        if (href.startsWith("//")) href = "https:$href"
+        return href
     }
 
     fun stamp(): String = SimpleDateFormat("HH:mm 'ngày' dd/MM/yyyy", Locale.getDefault()).format(Date())

@@ -12,7 +12,7 @@ import java.util.Calendar
  */
 object AppConfig {
 
-    enum class Type { TEXT, LONG, BOOL, NUMBER }
+    enum class Type { TEXT, LONG, BOOL, NUMBER, CHOICE }
 
     data class Field(
         val key: String,
@@ -21,6 +21,8 @@ object AppConfig {
         val default: String,
         val type: Type = Type.TEXT,
         val help: String = "",
+        /** Với CHOICE: các lựa chọn (giá trị lưu, chữ hiển thị). */
+        val options: List<Pair<String, String>> = emptyList(),
     )
 
     // Nhóm theo việc anh làm, không theo kiểu dữ liệu. Nhóm "Nâng cao" mặc định thu gọn.
@@ -45,9 +47,16 @@ object AppConfig {
             Type.LONG,
             "Công việc, xe đang đi, sở thích, gia đình, gu nhạc, thói quen… Chỉ lưu trong điện thoại.",
         ),
-        Field("do_dai", G_AI, "Độ dài câu trả lời", "2 đến 4 câu, trừ khi được nhờ kể chi tiết",
+        Field("mo_hinh", G_AI, "Mô hình AI", "hybrid", Type.CHOICE,
+            "Kết hợp: E2B lo đọc báo cho nhanh, E4B lo trò chuyện cho thông minh. Chỉ một mô hình thì nhẹ RAM hơn.",
+            options = listOf(
+                "hybrid" to "Kết hợp E2B + E4B (khuyên dùng)",
+                "e2b" to "Chỉ E2B: nhẹ, nhanh, mát máy",
+                "e4b" to "Chỉ E4B: thông minh hơn, nặng hơn",
+            )),
+        Field("do_dai", G_AI, "Độ dài câu trả lời", "1 đến 3 câu ngắn, vào thẳng ý chính; chỉ dài hơn khi được nhờ kể chi tiết",
             help = "Ví dụ: “1 đến 2 câu”, “thoải mái, như đang tâm sự”"),
-        Field("sang_tao", G_AI, "Độ sáng tạo (1–10)", "8", Type.NUMBER, "Thấp = chắc chắn, cao = tự nhiên, phong phú hơn"),
+        Field("sang_tao", G_AI, "Độ sáng tạo (1–10)", "6", Type.NUMBER, "Thấp = chắc chắn, cao = tự nhiên, phong phú hơn"),
         Field("chao_khi_mo", G_AI, "Chào khi mở app", "true", Type.BOOL,
             "{ten} tự nghĩ lời chào theo giờ giấc và những gì đã nhớ, mỗi lần một khác"),
 
@@ -100,7 +109,7 @@ object AppConfig {
             - Hỗ trợ phát nhạc theo gu của {goi} (tính năng nhạc sẽ có ở bản sau; nếu được nhờ mở nhạc thì nói khéo là sắp có).
             Cách nói chuyện:
             - Xưng "{xung}", gọi "{goi}", có "dạ", "vâng", "ạ" tự nhiên như người Nam Bộ lễ phép, ấm áp.
-            - Nói như người thật đang trò chuyện: câu ngắn, có cảm xúc, biết hỏi lại, biết đùa nhẹ nhàng đúng lúc. Tránh kiểu liệt kê máy móc.
+            - Nói như người thật: câu ngắn, ấm áp nhưng gọn. Trả lời đúng điều được hỏi ngay ở câu đầu, không rào đón, không vòng vo.
             - Không nói theo câu mẫu cố định: mỗi lần chào hỏi, mở đầu hay kết thúc đều diễn đạt khác đi, hợp với lúc đó.
             - Khi {goi} buồn hay mệt thì đồng cảm trước, khuyên sau.
             - Nếu không chắc chắn thì nói thật là không chắc, không bịa.
@@ -280,6 +289,8 @@ object AppConfig {
         appendLine("- Chỉ viết lời nói bằng tiếng Việt. Không dùng markdown, dấu sao, dấu thăng, gạch đầu dòng, bảng, emoji hay đường link.")
         appendLine("- Viết số, giờ, đơn vị sao cho đọc lên tự nhiên.")
         appendLine("- Nói tự nhiên như người thật, không lặp lại một câu mở đầu hay câu kết quen thuộc.")
+        appendLine("- Đi thẳng vào vấn đề chính: không nhắc lại câu hỏi, không chào lại, không kể thêm điều không được hỏi, không hỏi lại trừ khi thật sự cần.")
+        appendLine("- Câu hỏi kiến thức chung (thông số xe, cách làm, giải thích) thì trả lời luôn bằng hiểu biết của bạn, không nói là không tìm được trên mạng.")
     }.trim()
 
     /** Thông tin ngữ cảnh gắn kèm mỗi câu hỏi (giờ hiện tại). */

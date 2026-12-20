@@ -38,6 +38,8 @@ class LlmManager(private val context: Context, val spec: ModelSpec) {
         data object Loading : State()
         data class Ready(val backend: String) : State()
         data class Error(val message: String) : State()
+        /** Anh đã tắt mô hình này trong Cấu hình (giải phóng RAM). */
+        data object Off : State()
     }
 
     private val _state = MutableStateFlow<State>(State.NoModel)
@@ -53,6 +55,18 @@ class LlmManager(private val context: Context, val spec: ModelSpec) {
     val modelFile: File get() = File(modelDir, spec.fileName)
 
     fun hasModel() = modelFile.exists() && modelFile.length() > 1_000_000_000L
+
+    /** Giải phóng mô hình khỏi bộ nhớ khi anh chọn không dùng. */
+    suspend fun release() = lock.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching { sideConversation?.cancelProcess() }
+            runCatching { conversation?.close() }
+            runCatching { engine?.close() }
+        }
+        conversation = null
+        engine = null
+        _state.value = State.Off
+    }
 
     fun refreshState() {
         if (_state.value is State.Ready || _state.value is State.Loading) return
@@ -97,8 +111,9 @@ class LlmManager(private val context: Context, val spec: ModelSpec) {
                 systemInstruction = Contents.of(AppConfig.systemPrompt()),
                 samplerConfig = SamplerConfig(
                     topK = 40, topP = 0.95,
-                    temperature = (AppConfig.int("sang_tao", 8).coerceIn(1, 10) / 10.0).coerceAtLeast(0.1),
+                    temperature = (AppConfig.int("sang_tao", 6).coerceIn(1, 10) / 10.0).coerceAtLeast(0.1),
                 ),
+                maxOutputToken = 400, // giữ câu trả lời gọn, đỡ lê thê
             )
         )
     }
