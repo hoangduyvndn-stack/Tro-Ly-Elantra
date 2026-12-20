@@ -9,7 +9,7 @@ tự lấy tin từ các trang báo và đọc thành tiếng, bỏ qua quảng 
 - `sources`: danh sách báo mặc định (dùng khi người dùng chưa tự sửa danh sách).
 - `rules`: luật lọc quảng cáo bổ sung (từ khoá tiêu đề, link, đoạn văn; CSS selector cần xoá; selector thân bài).
 
-APK đăng ở mục Releases.
+APK nằm ở nhánh `apk` (tải qua raw.githubusercontent.com).
 
 ## Build
 Cần Android SDK 36 và JDK 17 trở lên. Khoá ký (`release.jks`, `keystore.properties`) không nằm trong kho này.

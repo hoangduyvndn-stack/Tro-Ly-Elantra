@@ -1,7 +1,7 @@
 {
   "versionCode": 2,
   "versionName": "0.2.0",
-  "apkUrl": "https://github.com/hoangduyvndn-stack/Tro-Ly-Elantra/releases/download/v0.2.0/TroLyElantra-v0.2.0.apk",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.2.0.apk",
   "notes": "Đổi tên thành Trợ lý Elantra. Thêm tự cập nhật app, tự nạp danh sách báo và luật lọc quảng cáo từ mạng.",
   "sources": [
     "https://vnexpress.net/rss/tin-moi-nhat.rss",
