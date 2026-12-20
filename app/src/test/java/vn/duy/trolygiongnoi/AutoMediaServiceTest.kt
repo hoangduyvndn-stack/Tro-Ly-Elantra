@@ -43,6 +43,7 @@ class AutoMediaServiceTest {
         }
         val quick = browser.getChildren("quick", 0, 100, null).await()
         assertEquals(2, quick.value!!.size)
+        assertTrue("có nút Micro", browser.mediaButtonPreferences.any { it.sessionCommand?.customAction == "vn.duy.trolygiongnoi.MIC" })
         browser.setMediaItem(quick.value!![0]); browser.prepare(); browser.play()
         shadowOf(Looper.getMainLooper()).idle()
         browser.release()

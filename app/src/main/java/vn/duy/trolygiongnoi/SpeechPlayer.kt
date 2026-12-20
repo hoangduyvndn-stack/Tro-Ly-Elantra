@@ -25,6 +25,14 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
     private var mySession = -1
     private val speaker get() = app.speaker
 
+    /** Câu Elantra đang đọc, hiện ở dòng dưới tiêu đề trên màn hình xe. */
+    private var liveLine: String? = null
+    /** Đang trò chuyện (bấm nút Micro): mục hiện tại là "Trò chuyện với Elantra", trạng thái theo giọng nói. */
+    private var chat = false
+    private var beforeChat: Pair<List<MediaItem>, Int>? = null
+    /** Bấm phát khi đang trò chuyện mà Elantra đã nói xong: nghe tiếp. */
+    var onChatPlay: (() -> Unit)? = null
+
     init { speaker.observers += this }
 
     private val commands = Player.Commands.Builder().addAll(
@@ -42,10 +50,18 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
             .setPlayWhenReady(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackState(if (items.isEmpty()) Player.STATE_IDLE else playbackState)
         if (items.isNotEmpty()) {
+            val cur = index.coerceIn(0, items.lastIndex)
             b.setPlaylist(items.mapIndexed { i, m ->
+                val meta = if (i == cur && !liveLine.isNullOrBlank()) {
+                    val src = m.mediaMetadata.artist?.toString()
+                    m.mediaMetadata.buildUpon()
+                        .setArtist(if (src.isNullOrBlank() || chat) liveLine else "$src · $liveLine")
+                        .setSubtitle(liveLine)
+                        .build()
+                } else m.mediaMetadata
                 MediaItemData.Builder("$i|${m.mediaId}")
                     .setMediaItem(m)
-                    .setMediaMetadata(m.mediaMetadata)
+                    .setMediaMetadata(meta)
                     .setIsSeekable(false)
                     .setDurationUs(C.TIME_UNSET)
                     .build()
@@ -58,6 +74,7 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
     private fun done(): ListenableFuture<*> = Futures.immediateVoidFuture()
 
     override fun handleSetMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<*> {
+        chat = false; beforeChat = null; liveLine = null
         items = mediaItems.toList()
         index = if (startIndex == C.INDEX_UNSET) 0 else startIndex.coerceIn(0, maxOf(0, items.lastIndex))
         playbackState = if (items.isEmpty()) Player.STATE_IDLE else Player.STATE_READY
@@ -72,6 +89,14 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         this.playWhenReady = playWhenReady
+        if (chat) {
+            when {
+                playWhenReady && speaker.state == Speaker.State.PAUSED -> speaker.resume()
+                playWhenReady && speaker.state == Speaker.State.IDLE -> onChatPlay?.invoke()
+                !playWhenReady && speaker.state == Speaker.State.PLAYING -> speaker.pause()
+            }
+            return done()
+        }
         val mine = speaker.session == mySession
         if (playWhenReady) {
             if (playbackState == Player.STATE_ENDED) { index = 0; playbackState = Player.STATE_READY }
@@ -82,6 +107,17 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
     }
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+        if (chat) {
+            // Đang trò chuyện mà bấm tiến/lùi: quay lại danh sách tin đang nghe dở
+            val back = beforeChat ?: return done()
+            chat = false; beforeChat = null; liveLine = null
+            items = back.first
+            index = (back.second + if (seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS || seekCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) -1 else 1)
+                .coerceIn(0, maxOf(0, items.lastIndex))
+            playWhenReady = true
+            if (items.isNotEmpty()) speakCurrent()
+            return done()
+        }
         if (items.isEmpty()) return done()
         index = mediaItemIndex.coerceIn(0, items.lastIndex)
         playbackState = Player.STATE_READY
@@ -102,15 +138,40 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
         return done()
     }
 
+    /** Chuyển sang chế độ trò chuyện (nút Micro), giữ lại danh sách tin để quay về. */
+    fun beginChat(item: MediaItem, status: String) {
+        if (!chat) beforeChat = if (items.isNotEmpty()) items to index else null
+        chat = true
+        mySession = -1
+        items = listOf(item); index = 0
+        playbackState = Player.STATE_READY
+        playWhenReady = false
+        liveLine = status
+        invalidateState()
+    }
+
+    /** Cập nhật dòng chữ dưới tiêu đề (đang nghe, đang nghĩ, câu trả lời...). */
+    fun showLine(text: String) { liveLine = text; invalidateState() }
+
     private fun speakCurrent() {
         val item = items.getOrNull(index) ?: return
+        liveLine = null
         playbackState = Player.STATE_READY
         mySession = speaker.session + 1 // say() → begin() sẽ tăng session lên đúng giá trị này
         speaker.say(textOf(item))
     }
 
     // Giọng đọc đổi trạng thái: đọc xong bài thì tự sang bài sau, như một danh sách phát
+    override fun onSentence(index: Int, text: String) {
+        if (chat || speaker.session == mySession) { liveLine = text; invalidateState() }
+    }
+
     override fun onStateChanged(state: Speaker.State) {
+        if (chat) {
+            playWhenReady = state == Speaker.State.PLAYING
+            invalidateState()
+            return
+        }
         if (speaker.session != mySession) {
             // Elantra đang nói việc khác (anh hỏi, bấm Huỷ...): trình phát dừng theo
             if (playWhenReady && mySession >= 0) { playWhenReady = false; mySession = -1; invalidateState() }

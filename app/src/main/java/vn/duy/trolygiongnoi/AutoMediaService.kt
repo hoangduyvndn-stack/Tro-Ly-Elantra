@@ -9,7 +9,10 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -29,6 +32,16 @@ class AutoMediaService : MediaLibraryService() {
     /** Danh sách đã hiện cho xe gần nhất, để chọn một tin thì phát cả danh sách từ tin đó. */
     private val lastLists = mutableMapOf<String, List<MediaItem>>()
     private var lastSearch: List<MediaItem> = emptyList()
+    private var voice: CarVoice? = null
+    private var assistant: Assistant? = null
+
+    private val micCommand = SessionCommand(CMD_MIC, Bundle.EMPTY)
+    private val micButton get() = CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+        .setCustomIconResId(R.drawable.ic_car_mic)
+        .setDisplayName("Micro – nói với Elantra")
+        .setSessionCommand(micCommand)
+        .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
+        .build()
 
     override fun onCreate() {
         super.onCreate()
@@ -36,16 +49,46 @@ class AutoMediaService : MediaLibraryService() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         session = MediaLibrarySession.Builder(this, player, Callback())
             .setSessionActivity(open)
+            .setMediaButtonPreferences(listOf(micButton))
             .build()
+        player.onChatPlay = { startTalk() }
         app.scope.launch {
             if (app.news.articles.isEmpty()) app.news.loadCache()
             app.news.refreshIfStale(30)
+            fetchLogos()
         }
+    }
+
+    private suspend fun fetchLogos() {
+        val links = app.news.articles.distinctBy { NewsLogos.hostOf(it.link) }.map { it.link to it.source }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { NewsLogos.ensure(this@AutoMediaService, links) } }
+    }
+
+    // ---------------- Nút Micro: trò chuyện với Elantra ngay trên xe ----------------
+
+    private val chatItem get() = MediaItem.Builder().setMediaId(CHAT).setMediaMetadata(
+        MediaMetadata.Builder().setTitle("Trò chuyện với ${AppConfig.raw("ten").ifBlank { "Elantra" }}")
+            .setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_NEWS)
+            .setArtworkUri(NewsLogos.uriFor(this, "", "Elantra")).build()
+    ).build()
+
+    private fun startTalk() {
+        val a = assistant ?: Assistant(app, app.scope) { _ -> } // chữ trên xe đi theo từng câu đang đọc (SpeechPlayer.onSentence).also { assistant = it }
+        val v = voice ?: CarVoice(this, app,
+            onStatus = { player.showLine(it) },
+            onHeard = { text, all ->
+                player.showLine("Anh: $text")
+                a.handle(text, all)
+            }).also { voice = it }
+        a.cancel()
+        player.beginChat(chatItem, "Em đang nghe anh nói…")
+        v.listen()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
     override fun onDestroy() {
+        voice?.release(); assistant?.cancel()
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()
@@ -77,9 +120,10 @@ class AutoMediaService : MediaLibraryService() {
         .setMediaId(ART + a.link)
         .setMediaMetadata(
             MediaMetadata.Builder()
-                .setTitle(a.title.take(90))
+                .setTitle(a.title)
                 .setArtist(a.source)
                 .setSubtitle(a.source)
+                .setArtworkUri(NewsLogos.uriFor(this, a.link, a.source))
                 .setIsBrowsable(false).setIsPlayable(true)
                 .setMediaType(MediaMetadata.MEDIA_TYPE_NEWS)
                 .build()
@@ -156,6 +200,21 @@ class AutoMediaService : MediaLibraryService() {
     }
 
     private inner class Callback : MediaLibrarySession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
+            MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(micCommand).build()
+                )
+                .setMediaButtonPreferences(listOf(micButton))
+                .build()
+
+        override fun onCustomCommand(
+            session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction == CMD_MIC) startTalk()
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
         override fun onGetLibraryRoot(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?) =
             Futures.immediateFuture(LibraryResult.ofItem(folder(ROOT, "Trợ lý Elantra"), params))
 
@@ -215,6 +274,8 @@ class AutoMediaService : MediaLibraryService() {
         private const val BRIEF = "brief"
         private const val REFRESH = "refresh"
         private const val ART = "a:"
+        private const val CHAT = "chat"
+        private const val CMD_MIC = "vn.duy.trolygiongnoi.MIC"
         private const val HINT_BROWSABLE = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"
         private const val HINT_PLAYABLE = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT"
         private val TOPIC_LIST = listOf("cong_nghe" to "công nghệ", "xe" to "xe hơi", "game" to "game", "phim" to "phim")

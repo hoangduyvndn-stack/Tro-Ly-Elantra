@@ -180,6 +180,9 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
 
     val hasContent: Boolean get() = sentences.isNotEmpty()
 
+    /** Các câu sắp đọc tiếp sau câu hiện tại. */
+    fun upcoming(n: Int): List<String> = sentences.drop(index + 1).take(n)
+
     private fun stopInternal() {
         generation++
         speaking = false
@@ -198,6 +201,7 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
         currentText = text
         synchronized(recent) { recent.addLast(System.currentTimeMillis() to text); while (recent.size > 8) recent.removeFirst() }
         listener?.onSentence(index, text)
+        observers.forEach { it.onSentence(index, text) }
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), "g${generation}_$index")
     }
 

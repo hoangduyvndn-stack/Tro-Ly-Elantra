@@ -1,8 +1,8 @@
 {
-  "versionCode": 17,
-  "versionName": "0.14.2",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.14.2.apk",
-  "notes": "Sửa lỗi Android Auto bị sập khi xe hỏi thông tin từng mục; AI đoán lại câu khi nghe nhầm.",
+  "versionCode": 18,
+  "versionName": "0.15.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.15.0.apk",
+  "notes": "Android Auto: logo từng trang báo, nút Micro để nói chuyện với Elantra, hiện câu đang đọc dưới tiêu đề.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",
