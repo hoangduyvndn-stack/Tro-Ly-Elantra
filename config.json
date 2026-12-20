@@ -1,8 +1,8 @@
 {
-  "versionCode": 5,
-  "versionName": "0.5.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.5.0.apk",
-  "notes": "Hai bộ não: Gemma E2B lo đọc báo (chọn tin theo sở thích, rút gọn tiêu đề dài, hiểu câu chọn bài và đổi chủ đề). Gemma E4B lo trò chuyện, quản gia. Cần tải thêm E4B (khoảng 3,7 GB) trên màn hình chính.",
+  "versionCode": 6,
+  "versionName": "0.6.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.6.0.apk",
+  "notes": "Elantra tra cứu mạng: thời tiết hiện tại và dự báo, tình hình giao thông khu vực/tuyến đường, giá xăng, tỷ giá... Nói \"chỉ đường tới...\" để mở Google Maps có giao thông trực tiếp.",
   "sources": [
     "https://vnexpress.net/rss/tin-moi-nhat.rss",
     "https://tuoitre.vn/rss/tin-moi-nhat.rss",

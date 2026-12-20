@@ -50,4 +50,16 @@ class AssistantTest {
         assertEquals(listOf(3, 1, 7), Assistant.parseNumbers("3, 1, 7, 3, 99", 10))
         assertEquals(emptyList<Int>(), Assistant.parseNumbers("0", 10))
     }
+
+    private fun f(q: String) = Assistant.fold(q.lowercase())
+
+    @Test fun webRouting() {
+        assertTrue(Assistant.WEATHER.containsMatchIn(f("Thời tiết ở Đà Lạt hôm nay thế nào")))
+        assertTrue(Assistant.WEATHER.containsMatchIn(f("chiều nay trời có mưa không")))
+        assertTrue(Assistant.TRAFFIC.containsMatchIn(f("cao tốc Long Thành đang kẹt xe không")))
+        assertTrue(Assistant.TRAFFIC.containsMatchIn(f("đường Nguyễn Văn Linh giờ này thế nào")))
+        assertTrue(Assistant.LIVE.containsMatchIn(f("giá xăng hôm nay bao nhiêu")))
+        assertTrue(!Assistant.LIVE.containsMatchIn(f("hôm nay anh mệt quá em ơi")))
+        assertTrue(!Assistant.LIVE.containsMatchIn(f("đọc tin tức mới nhất")))
+    }
 }

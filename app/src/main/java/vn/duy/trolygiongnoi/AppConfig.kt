@@ -94,6 +94,8 @@ object AppConfig {
             "Hợp khi lái xe: trả lời xong {ten} tự bật micro nghe tiếp, không cần bấm"),
         Field("chon_tin_theo_so_thich", G_FEAT, "Để Gemma E2B chọn tin theo sở thích", "true", Type.BOOL,
             "Tắt thì đọc các tin mới nhất theo thứ tự thời gian"),
+        Field("tra_cuu_mang", G_FEAT, "Cho trợ lý tra cứu mạng (thời tiết, giao thông, giá cả…)", "true", Type.BOOL),
+        Field("vi_tri_mac_dinh", G_FEAT, "Vị trí mặc định khi không lấy được GPS", "", help = "Ví dụ: Thành phố Hồ Chí Minh"),
         Field("so_tieu_de", G_FEAT, "Số tiêu đề đọc mỗi lần", "10", Type.NUMBER),
         Field("doc_ten_bao", G_FEAT, "Đọc tên báo trước mỗi tiêu đề", "true", Type.BOOL),
         Field("tu_lay_tin", G_FEAT, "Tự lấy tin mới khi mở app", "true", Type.BOOL),

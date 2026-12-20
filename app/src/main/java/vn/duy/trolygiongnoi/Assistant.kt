@@ -83,6 +83,9 @@ class Assistant(
             remember != null && remember.groupValues.last().length > 4 -> rememberFact(remember.groupValues.last())
             Regex("(em|ban|elantra)?.*(nho|biet) (gi|nhung gi|duoc gi) ve (anh|toi|minh)").containsMatchIn(n) -> recallFacts()
             Regex("(mo|phat|bat|nghe|cho).*(nhac|bai hat)").containsMatchIn(n) -> reply(AppConfig.text("nhac_chua_co"))
+            NAVIGATE.containsMatchIn(n) -> navigate(utterance)
+            AppConfig.bool("tra_cuu_mang") && WEATHER.containsMatchIn(n) -> { newsMode = false; webAnswer(utterance, Web.WEATHER) }
+            AppConfig.bool("tra_cuu_mang") && TRAFFIC.containsMatchIn(n) -> { newsMode = false; webAnswer(utterance, Web.TRAFFIC) }
             n.contains("cap nhat tin") || n.contains("lam moi tin") || n.contains("tai lai tin") -> refreshNews()
             n.contains("tom tat") && num != null -> summarize(num - 1)
             n.contains("tin tiep") || n.contains("bai tiep") || n.contains("tin sau") || n.contains("bai sau") ->
@@ -93,6 +96,7 @@ class Assistant(
             Regex("(doc|nghe|co|xem|ban|ke).*(tin tuc|tin moi|ban tin|tieu de|thoi su|bao)").containsMatchIn(n) ||
                 n == "tin tuc" -> readHeadlines()
             newsMode && newsish -> pickArticle(utterance)
+            AppConfig.bool("tra_cuu_mang") && LIVE.containsMatchIn(n) -> { newsMode = false; webAnswer(utterance, Web.LIVE) }
             else -> {
                 newsMode = false
                 askLlm(utterance, withNews = Regex("\\b(tin|bao|thoi su)\\b").containsMatchIn(n))
@@ -106,6 +110,71 @@ class Assistant(
         app.llmFast.cancel()
         app.llmSmart.cancel()
         speaker.cancel()
+    }
+
+    // ---------------- Tra cứu mạng (cho Gemma E4B) ----------------
+
+    private enum class Web { WEATHER, TRAFFIC, LIVE }
+    private val tools by lazy { WebTools(app) }
+
+    /** E2B tách nhanh địa danh và từ khoá tìm kiếm từ câu hỏi. */
+    private suspend fun extractQuery(utterance: String): Pair<String?, String> {
+        if (fastReady) runCatching {
+            val out = app.llmFast.oneShot(
+                FAST_SYSTEM,
+                "Câu hỏi của chủ nhà: \"$utterance\"\nTrả về đúng 2 dòng:\nNOI: <địa danh, tên đường hoặc khu vực được nhắc tới; nếu không có ghi KHONG>\nTIM: <truy vấn tìm kiếm ngắn gọn bằng tiếng Việt>",
+                maxTokens = 60,
+            )
+            val place = Regex("(?im)^\\s*NOI:\\s*(.+)$").find(out)?.groupValues?.get(1)?.trim()
+                ?.takeUnless { fold(it.lowercase()).startsWith("khong") || it.isBlank() }
+            val query = Regex("(?im)^\\s*TIM:\\s*(.+)$").find(out)?.groupValues?.get(1)?.trim()
+            if (!query.isNullOrBlank()) return place to query
+        }
+        val place = Regex("(?:ở|tại|khu vực|vùng|đường|quận|huyện|tỉnh|thành phố)\\s+([\\p{L}0-9 .]+)").find(utterance.lowercase())
+            ?.groupValues?.get(1)?.replace(Regex("\\b(thế nào|ra sao|hôm nay|bây giờ|không|có|như thế nào).*$"), "")?.trim()
+        return place?.ifBlank { null } to utterance
+    }
+
+    private fun webAnswer(utterance: String, kind: Web) {
+        val intro = when (kind) {
+            Web.WEATHER -> AppConfig.fill("Dạ, {xung} xem thời tiết liền.")
+            Web.TRAFFIC -> AppConfig.fill("Dạ, {xung} xem tình hình giao thông liền.")
+            Web.LIVE -> AppConfig.fill("Dạ, để {xung} tra trên mạng.")
+        }
+        askLlm(utterance, withNews = false, intro = intro, fetch = {
+            val (place, query) = extractQuery(utterance)
+            when (kind) {
+                Web.WEATHER -> tools.weather(place)
+                Web.TRAFFIC -> {
+                    val where = place ?: tools.currentLocation()?.let { tools.placeName(it) } ?: AppConfig.raw("vi_tri_mac_dinh")
+                    val n = tools.news("$where (kẹt xe OR ùn tắc OR tai nạn OR giao thông OR ngập)", window = "1d")
+                    val w = tools.search("$query giao thông hôm nay", readPages = 1)
+                    "Khu vực: $where\nTin giao thông trong 24 giờ qua:\n${n.ifBlank { "(không thấy tin nào)" }}\n\nKết quả tìm kiếm:\n$w\n" +
+                        "(Ghi chú cho trợ lý: không có dữ liệu kẹt xe trực tiếp từng phút; nếu cần, gợi ý chủ nhà nói \"chỉ đường tới…\" để mở Google Maps xem giao thông trực tiếp.)"
+                }
+                Web.LIVE -> {
+                    val w = tools.search(query)
+                    val n = tools.news(query, limit = 5)
+                    "Kết quả tìm kiếm:\n$w\n\nTin mới liên quan:\n$n"
+                }
+            }
+        })
+    }
+
+    /** "Chỉ đường tới Vũng Tàu" / "mở bản đồ": mở Google Maps (có lớp giao thông trực tiếp). */
+    private fun navigate(utterance: String) {
+        val dest = Regex("(?:tới|đến|về|đi)\\s+(.+)$").find(utterance.lowercase())?.groupValues?.get(1)?.trim()
+        val uri = if (!dest.isNullOrBlank()) android.net.Uri.parse("google.navigation:q=${android.net.Uri.encode(dest)}")
+            else android.net.Uri.parse("geo:0,0?q=")
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+            .setPackage("com.google.android.apps.maps")
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        val ok = runCatching { app.startActivity(intent) }.isSuccess
+        reply(
+            if (!ok) AppConfig.fill("Dạ, máy chưa có Google Maps nên {xung} chưa mở bản đồ được ạ.")
+            else if (dest.isNullOrBlank()) AppConfig.fill("Dạ, {xung} mở bản đồ cho {goi} rồi ạ.")
+            else AppConfig.fill("Dạ, {xung} mở chỉ đường tới $dest, trên bản đồ có màu giao thông trực tiếp cho {goi} xem ạ.")
+        )
     }
 
     // ---------------- Tin tức (Gemma E2B: nhanh, ít vòng vo) ----------------
@@ -302,6 +371,8 @@ class Assistant(
     private fun askLlm(
         question: String, withNews: Boolean, fresh: Boolean = false, display: String? = null,
         model: LlmManager = app.butler,
+        intro: String? = null,
+        fetch: (suspend () -> String)? = null,
     ) {
         val st = model.state.value
         if (st !is LlmManager.State.Ready) {
@@ -323,11 +394,20 @@ class Assistant(
         val memBlock = if (AppConfig.bool("nho_dai_han") && display == null) memory.promptBlock(question) else ""
         prompt = AppConfig.contextLine() + "\n" + (if (memBlock.isNotEmpty()) memBlock + "\n\n" else "") + prompt
         speaker.begin(streaming = true)
-        onText(display ?: "…")
+        if (intro != null) speaker.append(intro)
+        onText(display ?: intro ?: "…")
         job = scope.launch {
             val full = StringBuilder()
             var spoken = 0
             try {
+                if (fetch != null) {
+                    val data = runCatching { fetch() }.getOrDefault("").trim()
+                    prompt = if (data.isBlank())
+                        "(Tra cứu trên mạng không có kết quả — có thể mất mạng. Hãy nói thật với chủ nhà là chưa tra được.)\n$prompt"
+                    else "Thông tin vừa tra cứu trên mạng lúc ${tools.stamp()}:\n$data\n\n" +
+                        "Dựa vào thông tin trên để trả lời. Nói rõ là theo thông tin lúc mấy giờ, từ nguồn nào. " +
+                        "Chỉ dùng những gì có trong thông tin, không đủ thì nói thật.\n$prompt"
+                }
                 model.ask(prompt, fresh).collect { delta ->
                     full.append(delta)
                     val clean = sanitize(full.toString())
@@ -364,6 +444,10 @@ class Assistant(
 
     companion object {
         private const val POOL = 40
+        internal val WEATHER = Regex("thoi tiet|troi (co )?mua|co mua (khong|ko)|mua khong|nhiet do|bao nhieu do|du bao|nang nong|troi (nang|lanh|nong)")
+        internal val TRAFFIC = Regex("giao thong|ket xe|ket duong|tac duong|un tac|tac nghen|tai nan|ngap (nuoc|duong)|duong .*(the nao|ra sao|thong thoang|dong khong|co ket)|cao toc .*(the nao|ra sao)")
+        internal val LIVE = Regex("gia (xang|dau|vang|usd|do la|bac|bitcoin|ca phe|tieu)|ty gia|ket qua (tran|xo so|bong da)|lich thi dau|ai thang|ti so|ty so|(hom nay|bay gio|hien nay|luc nay).*(gia|bao nhieu|ket qua|dien ra|xay ra|mo cua|dong cua)|tra (cuu|tren mang|google)|tim (tren mang|giup)")
+        private val NAVIGATE = Regex("chi duong|dan duong|mo ban do|mo google map|dan duong")
         private const val MAX_TITLE_WORDS = 20
         private val SINGLE_PICK = Regex("\\b(chon|doc|nghe|mo) (bai|tin)\\b(?! cac)|\\bbai (ve|noi ve)")
         private const val FAST_SYSTEM = "Bạn là bộ lọc tin tức chạy nhanh. Chỉ trả lời đúng định dạng được yêu cầu, không giải thích, không thêm chữ nào khác."
