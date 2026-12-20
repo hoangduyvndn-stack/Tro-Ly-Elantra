@@ -1,8 +1,8 @@
 {
-  "versionCode": 3,
-  "versionName": "0.3.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.3.0.apk",
-  "notes": "Thêm màn hình Cấu hình (câu nói, chữ giao diện, prompt, tính năng). Trợ lý nói chuyện như quản gia gia đình. Thêm chế độ rảnh tay khi lái xe.",
+  "versionCode": 4,
+  "versionName": "0.4.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.4.0.apk",
+  "notes": "Thêm bộ nhớ dài hạn: Elantra lưu các cuộc trò chuyện trong máy, tự ghi nhớ điều quan trọng về anh và nhắc lại khi liên quan. Nói \"hãy nhớ rằng...\" để dặn, \"em nhớ gì về anh\" để nghe lại.",
   "sources": [
     "https://vnexpress.net/rss/tin-moi-nhat.rss",
     "https://tuoitre.vn/rss/tin-moi-nhat.rss",
