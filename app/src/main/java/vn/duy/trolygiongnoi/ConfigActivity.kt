@@ -68,6 +68,21 @@ class ConfigActivity : Activity() {
             addField(body, f)
         }
 
+        // ---- Bluetooth xe ----
+        body.addView(TextView(this).apply {
+            text = "Bluetooth xe"
+            textSize = 18f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, px(22), 0, px(4))
+        })
+        carInfo = muted("")
+        body.addView(carInfo)
+        updateCarInfo()
+        body.addView(button("Chọn Bluetooth của xe") { chooseCar() }.withTopMargin())
+        body.addView(button("Cho phép app tự bật lên khi lên xe") {
+            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName")))
+        }.withTopMargin())
+
         // ---- Bộ nhớ ----
         body.addView(TextView(this).apply {
             text = "Bộ nhớ của trợ lý"
@@ -153,6 +168,42 @@ class ConfigActivity : Activity() {
             .setMessage("Mọi chỉnh sửa trong màn hình này sẽ mất.")
             .setPositiveButton("Khôi phục") { _, _ -> AppConfig.resetAll(); recreate() }
             .setNegativeButton("Thôi", null)
+            .show()
+    }
+
+    private lateinit var carInfo: TextView
+
+    private fun updateCarInfo() {
+        val name = Car.savedName(this)
+        val overlay = android.provider.Settings.canDrawOverlays(this)
+        carInfo.text = (if (name != null) "Xe đã chọn: $name." else "Chưa chọn xe.") +
+            (if (overlay) " Đã cho phép tự bật app." else " Chưa cho phép tự bật app: khi lên xe sẽ chỉ hiện thông báo để chạm mở.") +
+            " Âm thanh tự phát qua loa xe khi đã kết nối Bluetooth."
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::carInfo.isInitialized) updateCarInfo()
+    }
+
+    private fun chooseCar() {
+        if (!Car.hasBtPermission(this)) {
+            requestPermissions(arrayOf(android.Manifest.permission.BLUETOOTH_CONNECT), 9)
+            Toast.makeText(this, "Cho phép quyền Thiết bị lân cận rồi bấm lại", Toast.LENGTH_LONG).show()
+            return
+        }
+        val devices = Car.bondedDevices(this)
+        if (devices.isEmpty()) {
+            Toast.makeText(this, "Chưa có thiết bị Bluetooth nào được ghép đôi. Hãy ghép điện thoại với xe trước.", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Chọn Bluetooth của xe")
+            .setItems((devices.map { it.first } + "Bỏ chọn").toTypedArray()) { _, which ->
+                if (which == devices.size) Car.save(this, null, null)
+                else Car.save(this, devices[which].first, devices[which].second)
+                updateCarInfo()
+            }
             .show()
     }
 

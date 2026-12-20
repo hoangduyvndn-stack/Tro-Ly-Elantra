@@ -1,8 +1,8 @@
 {
-  "versionCode": 6,
-  "versionName": "0.6.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.6.0.apk",
-  "notes": "Elantra tra cứu mạng: thời tiết hiện tại và dự báo, tình hình giao thông khu vực/tuyến đường, giá xăng, tỷ giá... Nói \"chỉ đường tới...\" để mở Google Maps có giao thông trực tiếp.",
+  "versionCode": 7,
+  "versionName": "0.7.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.7.0.apk",
+  "notes": "Kết nối Bluetooth xe: tự mở app và chào khi lên xe, nhạc tự nhỏ lại khi Elantra nói. Máy nóng thì tự chuyển sang E2B. Tự tải sẵn tin khi mở app, khi có mạng trở lại và khi lên xe.",
   "sources": [
     "https://vnexpress.net/rss/tin-moi-nhat.rss",
     "https://tuoitre.vn/rss/tin-moi-nhat.rss",

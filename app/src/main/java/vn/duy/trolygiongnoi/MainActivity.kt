@@ -66,6 +66,17 @@ class MainActivity : Activity(), Speaker.Listener {
         btnPause.text = AppConfig.text(if (app.speaker.state == Speaker.State.PAUSED) "ui_tiep_tuc" else "ui_tam_dung")
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(Car.EXTRA_FROM_CAR, false)) greetCar()
+    }
+
+    private fun greetCar() {
+        userLine = ""
+        controls.visibility = View.VISIBLE
+        assistant.say(AppConfig.text("chao_len_xe"))
+    }
+
     override fun onResume() {
         super.onResume()
         isResumedNow = true
@@ -123,10 +134,21 @@ class MainActivity : Activity(), Speaker.Listener {
         updater = Updater(this)
         RemoteConfig.loadCached(this)
         applyUiTexts()
-        if (savedInstanceState == null && AppConfig.bool("chao_khi_mo")) {
+        if (intent?.getBooleanExtra(Car.EXTRA_FROM_CAR, false) == true) greetCar()
+        else if (savedInstanceState == null && AppConfig.bool("chao_khi_mo")) {
             userLine = ""
             controls.visibility = View.VISIBLE
             assistant.greet()
+        }
+        // Máy nóng thì báo và chuyển sang E2B
+        scope.launch {
+            var first = true
+            app.thermal.hot.collect { hot ->
+                if (!first && app.speaker.state == Speaker.State.IDLE && !listening) {
+                    app.speaker.say(AppConfig.text(if (hot) "may_nong" else "may_mat"))
+                }
+                first = false
+            }
         }
         scope.launch {
             app.news.loadCache()
@@ -146,14 +168,17 @@ class MainActivity : Activity(), Speaker.Listener {
             }
         }
 
-        val missing = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        val missing = listOf(
+            Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS,
+        )
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), REQ_AUDIO)
     }
 
     private fun observeStatus() {
         scope.launch {
-            combine(app.news.status, app.llmFast.state, app.llmSmart.state) { n, a, b -> Triple(n, a, b) }
+            combine(app.news.status, app.llmFast.state, app.llmSmart.state, app.thermal.hot) { n, a, b, _ -> Triple(n, a, b) }
                 .collect { (n, a, b) ->
                     val news = when (n) {
                         is NewsRepository.Status.Idle -> "Tin: chưa tải"
@@ -162,7 +187,8 @@ class MainActivity : Activity(), Speaker.Listener {
                         is NewsRepository.Status.Error -> "Tin: ${n.message}"
                     }
                     txtStatus.text = listOf(news, modelLine("E2B đọc báo", a), modelLine("E4B quản gia", b))
-                        .joinToString("\n") + (app.speaker.initError?.let { "\n$it" } ?: "")
+                        .joinToString("\n") + (app.speaker.initError?.let { "\n$it" } ?: "") +
+                        (if (app.thermal.hot.value) "\nMáy đang nóng (${app.thermal.batteryTemp.toInt()}°C): tạm dùng E2B cho mát" else "")
                     modelRows.forEach { it.render() }
                     modelPanel.visibility = if (modelRows.any { it.needsAction() }) View.VISIBLE else View.GONE
                 }
@@ -280,6 +306,7 @@ class MainActivity : Activity(), Speaker.Listener {
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        app.speaker.requestFocus(exclusive = true) // tạm dừng nhạc để nghe rõ
         recognizer?.startListening(intent)
         setListening(true)
         txtHint.text = AppConfig.text("ui_dang_nghe")
@@ -292,6 +319,7 @@ class MainActivity : Activity(), Speaker.Listener {
 
     private fun setListening(on: Boolean) {
         listening = on
+        if (!on && app.speaker.state == Speaker.State.IDLE) app.speaker.abandonFocus()
         btnMic.isSelected = on
         if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }

@@ -436,6 +436,7 @@ class Assistant(
     }
 
     fun greet() = reply(AppConfig.text("loi_chao"))
+    fun say(text: String) { cancel(); reply(text) }
 
     private fun reply(text: String) {
         onText(text)

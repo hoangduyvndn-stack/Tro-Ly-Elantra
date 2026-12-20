@@ -73,6 +73,9 @@ object AppConfig {
         Field("dang_tai_tin", G_SAY, "Khi đang tải tin", "Dạ {xung} đang lấy tin mới, {goi} đợi {xung} vài giây nha."),
         Field("chua_co_ai", G_SAY, "Khi chưa có mô hình AI", "Dạ bộ não AI của {xung} chưa được tải về. {goi} bấm Tải mô hình trên màn hình chính giúp {xung} nha. Còn đọc tin thì {xung} vẫn làm được ạ."),
         Field("ai_dang_khoi_dong", G_SAY, "Khi AI đang khởi động", "Dạ {xung} đang khởi động, {goi} đợi {xung} chút xíu nha."),
+        Field("chao_len_xe", G_SAY, "Câu chào khi lên xe (kết nối Bluetooth)", "Dạ, chào {goi} {chu} lên xe. Chúc {goi} thượng lộ bình an. {goi} muốn nghe tin tức hay trò chuyện với {xung} không ạ?"),
+        Field("may_nong", G_SAY, "Khi máy nóng", "Dạ, máy đang hơi nóng, {xung} chuyển sang chế độ nhẹ cho máy mát nha {goi}."),
+        Field("may_mat", G_SAY, "Khi máy mát lại", "Dạ, máy mát lại rồi, {xung} quay về chế độ đầy đủ ạ."),
         Field("nhac_chua_co", G_SAY, "Khi nhờ mở nhạc", "Dạ tính năng phát nhạc {xung} đang được học thêm, bản sau là {xung} mở nhạc cho {goi} nghe được rồi ạ."),
 
         // ---- Giao diện ----
@@ -94,6 +97,11 @@ object AppConfig {
             "Hợp khi lái xe: trả lời xong {ten} tự bật micro nghe tiếp, không cần bấm"),
         Field("chon_tin_theo_so_thich", G_FEAT, "Để Gemma E2B chọn tin theo sở thích", "true", Type.BOOL,
             "Tắt thì đọc các tin mới nhất theo thứ tự thời gian"),
+        Field("tu_mo_khi_len_xe", G_FEAT, "Tự mở app và chào khi kết nối Bluetooth xe", "true", Type.BOOL,
+            "Chọn xe ở mục “Bluetooth xe” bên dưới. Cần bật quyền “Hiển thị trên ứng dụng khác” để app tự bật lên"),
+        Field("nhac_nho_khi_noi", G_FEAT, "Nhạc tự nhỏ lại khi {ten} nói", "true", Type.BOOL),
+        Field("giu_may_mat", G_FEAT, "Giữ máy mát: nóng thì tự chuyển sang E2B", "true", Type.BOOL),
+        Field("nguong_nhiet", G_FEAT, "Ngưỡng nhiệt pin để chuyển sang E2B (°C)", "42", Type.NUMBER),
         Field("tra_cuu_mang", G_FEAT, "Cho trợ lý tra cứu mạng (thời tiết, giao thông, giá cả…)", "true", Type.BOOL),
         Field("vi_tri_mac_dinh", G_FEAT, "Vị trí mặc định khi không lấy được GPS", "", help = "Ví dụ: Thành phố Hồ Chí Minh"),
         Field("so_tieu_de", G_FEAT, "Số tiêu đề đọc mỗi lần", "10", Type.NUMBER),

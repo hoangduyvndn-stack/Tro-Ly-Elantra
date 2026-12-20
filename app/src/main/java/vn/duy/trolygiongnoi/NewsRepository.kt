@@ -72,6 +72,15 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
         }
     }
 
+    @Volatile private var lastRefresh = 0L
+
+    /** Chỉ tải lại khi tin đã cũ hơn [maxAgeMinutes] phút và không đang tải. */
+    suspend fun refreshIfStale(maxAgeMinutes: Int) {
+        if (mutex.isLocked) return
+        val age = System.currentTimeMillis() - maxOf(lastRefresh, if (cacheFile.exists()) cacheFile.lastModified() else 0L)
+        if (articles.isEmpty() || age > maxAgeMinutes * 60_000L) refresh()
+    }
+
     suspend fun refresh() = mutex.withLock {
         withContext(Dispatchers.IO) {
             val sources = prefs.sources
@@ -108,6 +117,7 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
                 return@withContext
             }
             articles = full
+            lastRefresh = System.currentTimeMillis()
             runCatching { cacheFile.writeText(JSONArray(full.map { it.toJson() }).toString()) }
             _status.value = Status.Ready(full.size, System.currentTimeMillis())
         }

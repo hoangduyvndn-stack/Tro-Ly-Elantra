@@ -59,12 +59,7 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
 
     private fun onReady() {
         val t = tts ?: return
-        t.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-        )
+        t.setAudioAttributes(attrs)
         val res = t.setLanguage(VI)
         if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
             initError = "Chưa có giọng tiếng Việt. Vào Trang truy cập → Tải giọng tiếng Việt offline."
@@ -196,8 +191,35 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
         speakCurrent()
     }
 
+    // ---------------- Nhạc tự nhỏ lại khi trợ lý nói ----------------
+
+    private val audioManager = context.getSystemService(android.media.AudioManager::class.java)
+    private val attrs = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+    private var focus: android.media.AudioFocusRequest? = null
+
+    /** [exclusive] = true khi đang nghe micro (tạm dừng nhạc), false khi đang nói (chỉ vặn nhỏ nhạc). */
+    fun requestFocus(exclusive: Boolean = false) {
+        if (!AppConfig.bool("nhac_nho_khi_noi") && !exclusive) return
+        abandonFocus()
+        val req = android.media.AudioFocusRequest.Builder(
+            if (exclusive) android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+            else android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+        ).setAudioAttributes(attrs).build()
+        runCatching { audioManager.requestAudioFocus(req) }
+        focus = req
+    }
+
+    fun abandonFocus() {
+        focus?.let { runCatching { audioManager.abandonAudioFocusRequest(it) } }
+        focus = null
+    }
+
     private fun setState(s: State) {
         if (state == s) return
+        if (s == State.PLAYING) requestFocus() else abandonFocus()
         state = s
         listener?.onStateChanged(s)
     }

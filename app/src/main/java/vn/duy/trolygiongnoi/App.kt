@@ -17,7 +17,12 @@ class App : Application() {
 
     /** Mô hình cho vai quản gia: E4B nếu sẵn sàng, không thì tạm dùng E2B. */
     val butler: LlmManager
-        get() = if (llmSmart.state.value is LlmManager.State.Ready || llmFast.state.value !is LlmManager.State.Ready) llmSmart else llmFast
+        get() {
+            val fastOk = llmFast.state.value is LlmManager.State.Ready
+            if (fastOk && thermal.hot.value) return llmFast // máy nóng: dùng E2B nhẹ hơn
+            return if (llmSmart.state.value is LlmManager.State.Ready || !fastOk) llmSmart else llmFast
+        }
+    lateinit var thermal: ThermalGuard; private set
     lateinit var memory: MemoryStore; private set
 
     override fun onCreate() {
@@ -30,6 +35,8 @@ class App : Application() {
         llmFast = LlmManager(this, LlmManager.E2B)
         llmSmart = LlmManager(this, LlmManager.E4B)
         memory = MemoryStore(this)
+        thermal = ThermalGuard(this).also { it.start() }
+        NetworkWatcher(this).start()
     }
 
     companion object {
