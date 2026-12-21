@@ -163,12 +163,12 @@ class ConfigActivity : Activity() {
                 setBackgroundResource(R.drawable.card_bg)
                 setPadding(px(12), px(10), px(12), px(10))
                 gravity = Gravity.TOP or Gravity.START
-                inputType = when (f.type) {
+                inputType = if (f.secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else when (f.type) {
                     AppConfig.Type.NUMBER -> InputType.TYPE_CLASS_NUMBER
                     AppConfig.Type.LONG -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
                     else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 }
-                if (f.type == AppConfig.Type.LONG) { minLines = 5; maxLines = 18 } else maxLines = 4
+                if (f.type == AppConfig.Type.LONG) { minLines = 5; maxLines = 18 } else if (f.secret) isSingleLine = true else maxLines = 4
                 if (f.help.isNotBlank()) hint = AppConfig.fill(f.help)
             }
             parent.addView(edit, LinearLayout.LayoutParams(-1, -2))

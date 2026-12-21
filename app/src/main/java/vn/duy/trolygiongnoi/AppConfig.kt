@@ -23,6 +23,8 @@ object AppConfig {
         val help: String = "",
         /** Với CHOICE: các lựa chọn (giá trị lưu, chữ hiển thị). */
         val options: List<Pair<String, String>> = emptyList(),
+        /** Khoá bí mật: không xuất khi "Sao chép cấu hình", không nhận từ config.json công khai. */
+        val secret: Boolean = false,
     )
 
     // Nhóm theo việc anh làm, không theo kiểu dữ liệu. Nhóm "Nâng cao" mặc định thu gọn.
@@ -84,6 +86,14 @@ object AppConfig {
 
         // ---- Tra cứu ----
         Field("tra_cuu_mang", G_WEB, "Cho phép tra cứu mạng (thời tiết, giao thông, giá cả…)", "true", Type.BOOL),
+        Field("google_maps_key", G_WEB, "Khoá Google Maps (Routes API) để kiểm tra kẹt xe", "", secret = true,
+            help = "Dán khoá API vào đây. Khoá chỉ lưu trong máy, không sao chép đi đâu."),
+        Field("ket_xe_tu_kiem_tra", G_WEB, "Chuyến dài (trên 50 km): tự kiểm tra kẹt xe định kỳ", "true", Type.BOOL),
+        Field("ket_xe_chu_ky", G_WEB, "Chu kỳ tự kiểm tra (phút)", "10", Type.NUMBER),
+        Field("ket_xe_gioi_han", G_WEB, "Giới hạn số lần hỏi Google mỗi tháng", "900", Type.NUMBER,
+            help = "Google miễn phí 1.000 lần mỗi tháng cho loại tra cứu này"),
+        Field("ket_xe_nguong", G_WEB, "Ngưỡng phân loại kẹt xe", TrafficRules.DEFAULT_SPEC, Type.LONG,
+            help = "Mỗi dòng: tên = số. Để trống là dùng mặc định."),
         Field("vi_tri_mac_dinh", G_WEB, "Vị trí mặc định khi không có GPS", "", help = "Ví dụ: Đà Nẵng"),
 
         // ---- Máy ----
@@ -221,7 +231,7 @@ object AppConfig {
 
     /** Giá trị thô (chưa thay {..}). */
     fun raw(key: String): String =
-        sp.getString(key, null) ?: remote[key] ?: byKey[key]?.default ?: ""
+        sp.getString(key, null) ?: remote[key]?.takeUnless { byKey[key]?.secret == true } ?: byKey[key]?.default ?: ""
 
     fun isCustom(key: String) = sp.contains(key)
 
@@ -238,7 +248,7 @@ object AppConfig {
 
     fun exportJson(): String {
         val o = JSONObject()
-        FIELDS.forEach { o.put(it.key, raw(it.key)) }
+        FIELDS.filterNot { it.secret }.forEach { o.put(it.key, raw(it.key)) }
         return o.toString(2)
     }
 

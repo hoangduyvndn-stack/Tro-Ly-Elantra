@@ -166,6 +166,9 @@ class Assistant(
             "open_app" -> openApp(OPEN_APP.find(q)!!.groupValues.last())
             "weather" -> { newsMode = false; webAnswer(utterance, Web.WEATHER) }
             "traffic" -> { newsMode = false; webAnswer(utterance, Web.TRAFFIC) }
+            "traffic_route" -> { newsMode = false; trafficRoute(utterance) }
+            "traffic_when" -> { newsMode = false; if (app.traffic.hasKey) trafficSay { app.traffic.whenJam() } else webAnswer(utterance, Web.TRAFFIC) }
+            "traffic_where" -> { newsMode = false; if (app.traffic.hasKey) trafficSay { app.traffic.whereJam() } else webAnswer(utterance, Web.TRAFFIC) }
             "refresh" -> refreshNews()
             "more" -> moreNews()
             "summarize" -> summarize(num!! - 1)
@@ -211,6 +214,30 @@ class Assistant(
         val place = Regex("(?:ở|tại|khu vực|vùng|đường|quận|huyện|tỉnh|thành phố)\\s+([\\p{L}0-9 .]+)").find(utterance.lowercase())
             ?.groupValues?.get(1)?.replace(Regex("\\b(thế nào|ra sao|hôm nay|bây giờ|không|có|như thế nào).*$"), "")?.trim()
         return place?.ifBlank { null } to utterance
+    }
+
+    // ---------------- Kẹt xe theo tuyến (Google Routes API) ----------------
+
+    private fun trafficRoute(utterance: String) {
+        if (!app.traffic.hasKey) { webAnswer(utterance, Web.TRAFFIC); return }
+        val dest = destOf(utterance)
+        trafficSay {
+            val d = dest ?: extractQuery(utterance).first
+            if (d.isNullOrBlank()) AppConfig.fill("Dạ, {goi} muốn kiểm tra đường đi tới đâu ạ?")
+            else app.traffic.checkRoute(d)
+        }
+    }
+
+    private fun trafficSay(block: suspend () -> String) {
+        speaker.begin(streaming = true)
+        onText(AppConfig.fill("Dạ, {xung} kiểm tra đường liền…"))
+        job = scope.launch {
+            val text = runCatching { block() }.getOrElse {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                AppConfig.fill("Dạ, {xung} chưa kiểm tra được đường lúc này ạ.")
+            }
+            onText(text); speaker.append(text); speaker.endStream()
+        }
     }
 
     private fun webAnswer(utterance: String, kind: Web) {
@@ -689,6 +716,21 @@ class Assistant(
         private val MORE = Regex("(tin|bai)( tuc)? khac|tim (them|tin khac|bai khac)|doi (tin|bai)|con (tin|bai) (nao|gi)|(them|nua) (vai |may |5 |nam )?(tin|bai)|(tin|bai) (nua|tiep theo khac)|(5|nam|vai|may) (tin|bai) (khac|nua|tiep)")
         private val MUSIC = Regex("\\b(mo|phat|bat|cho anh nghe|cho nghe|nghe) (nhac|bai hat|ca khuc|playlist)\\b")
         /** Câu có hai địa điểm "từ … đến …": là hỏi quãng đường/đường đi, không phải hỏi vị trí hay tốc độ hiện tại. */
+        private val TRAFFIC_WHEN = Regex("(khi nao|bao gio|luc nao|bao xa|bao lau|con bao (xa|lau)|may (km|ki lo met|phut)).*\\b(gap|toi|den|vao|het)\\b.*\\b(ket|tac|un)\\b|(gap|toi|den) (doan )?(ket|tac|un)( xe| duong)? (khi nao|bao gio|luc nao|chua)")
+        private val TRAFFIC_WHERE = Regex("doan (duong )?nao (dang |bi |thi )?(ket|tac|un|dong)|(ket|tac|un tac)( xe)? (o|tai|nam o) (dau|cho nao|doan nao|duong nao)|(duong|cho) nao (dang |bi )?(ket|tac)")
+        private val TRAFFIC_CHECK = Regex("kiem tra (tinh trang |tinh hinh )?(duong|tuyen|giao thong|chuyen di|ket xe)|(duong|tuyen|chuyen) (di )?(den|toi|ve|ra|vao) .*(ket|tac|dong|thong thoang|the nao|ra sao)")
+
+        /** Nơi đến trong câu: "… đoạn đi đến thành cổ Huế" → "thành cổ Huế". */
+        internal fun destOf(utterance: String): String? {
+            val q = utterance.trim().trimEnd('.', '?', '!')
+            val m = Regex("(?i)(?<!\\p{L})(?:đi đến|đi tới|đi về|đi ra|đi vào|đến|tới|về|ra|vào)\\s+(.+)$").find(q) ?: return null
+            var d = m.groupValues[1]
+            d = d.replace(Regex("(?i)\\s+(có|thế nào|ra sao|như thế nào|hiện|bây giờ|lúc này|hôm nay|không|nhé|nha|giúp|cho anh|cho em|với|đang|bị|sao rồi|thì sao|kẹt|tắc|đông)(?!\\p{L}).*$"), "").trim()
+            val f = fold(d.lowercase())
+            if (d.length < 2 || Regex("^(sao|the|nhu|nao|day|do|kia|dau|chua|roi)\\b").containsMatchIn(f)) return null
+            return d
+        }
+
         private val ROUTE = Regex("\\btu\\s+.+\\s+(den|toi|ra|vao|ve)\\s+")
         private val ROUTE_QUESTION = Regex("\\b(bao nhieu|bao xa|bao lau|mat may|may tieng|may km|the nao|nhu the nao|nen di)\\b")
         private val QUESTION = Regex("\\b(bao nhieu|bao gio|bao lau|bao xa|the nao|ra sao|tai sao|vi sao|sao lai|la gi|cai gi|o dau|khi nao|luc nao|co phai|duoc khong|khong a|chua a|nhu nao|lam sao|lam the nao|nen khong|hay khong)\\b|\\?$")
@@ -714,6 +756,10 @@ class Assistant(
                 Regex("(em|ban|elantra)?.*(nho|biet) (gi|nhung gi|duoc gi) ve (anh|toi|minh)").containsMatchIn(n) -> "recall"
                 MUSIC.containsMatchIn(n) && !isQuestion(n) -> "music"
                 NAVIGATE.containsMatchIn(n) && !ROUTE_QUESTION.containsMatchIn(n) -> "navigate"
+                webOn && TRAFFIC_WHEN.containsMatchIn(n) -> "traffic_when"
+                webOn && TRAFFIC_WHERE.containsMatchIn(n) -> "traffic_where"
+                webOn && (TRAFFIC.containsMatchIn(n) || TRAFFIC_CHECK.containsMatchIn(n)) && destOf(utterance) != null &&
+                    !Regex("\\b(tin tuc|tin moi|ban tin|doc bao|bai bao)\\b").containsMatchIn(nn) -> "traffic_route"
                 WHERE.containsMatchIn(n) && !ROUTE.containsMatchIn(n) -> "where"
                 SPEED.containsMatchIn(n) && !ROUTE.containsMatchIn(n) -> "speed"
                 LIST_APPS.containsMatchIn(n) -> "list_apps"

@@ -1,0 +1,123 @@
+package vn.duy.trolygiongnoi
+
+import android.location.Location
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import vn.duy.trolygiongnoi.TrafficRules.Interval
+import vn.duy.trolygiongnoi.TrafficRules.Level
+import vn.duy.trolygiongnoi.TrafficRules.Speed
+
+class TrafficRulesTest {
+    private fun iv(a: Double, b: Double, s: Speed) = Interval(a, b, s)
+
+    @Test fun cleanMergesAndDropsShort() {
+        val j = TrafficRules.cleanJams(listOf(
+            iv(1000.0, 1200.0, Speed.JAM), iv(1350.0, 1500.0, Speed.JAM), // cách 150 m → gộp, dài 500 m
+            iv(5000.0, 5200.0, Speed.JAM), // 200 m → bỏ
+        ), 200.0, 300.0)
+        assertEquals(1, j.size); assertEquals(500.0, j[0].len, 0.1)
+    }
+
+    @Test fun cityLevels() {
+        // 10 km trong phố, bình thường 20 phút
+        assertEquals(Level.CLEAR, TrafficRules.judge(10_000.0, 1260.0, 1200.0, emptyList()).level)
+        assertEquals(Level.BUSY, TrafficRules.judge(10_000.0, 1380.0, 1200.0, emptyList()).level) // chậm 15%
+        assertEquals(Level.BUSY, TrafficRules.judge(10_000.0, 1200.0, 1200.0, listOf(iv(0.0, 3500.0, Speed.SLOW))).level)
+        assertEquals(Level.LIGHT, TrafficRules.judge(10_000.0, 1500.0, 1200.0, emptyList()).level) // chậm 25%
+        assertEquals(Level.LIGHT, TrafficRules.judge(10_000.0, 1200.0, 1200.0, listOf(iv(6000.0, 6600.0, Speed.JAM))).level) // kẹt 6%
+        val heavy = TrafficRules.judge(10_000.0, 1620.0, 1200.0, emptyList()) // chậm 35%
+        assertEquals(Level.HEAVY, heavy.level); assertTrue(!heavy.suggestDetour)
+        assertTrue(TrafficRules.judge(10_000.0, 1900.0, 1200.0, emptyList()).suggestDetour) // chậm 58%
+    }
+
+    @Test fun longTripUsesMinutesAndWindow() {
+        // 150 km, bình thường 2 tiếng; chậm 12 phút (10%) → kẹt nhẹ nhờ ngưỡng phút
+        assertEquals(Level.LIGHT, TrafficRules.judge(150_000.0, 7920.0, 7200.0, emptyList()).level)
+        assertEquals(Level.HEAVY, TrafficRules.judge(150_000.0, 8500.0, 7200.0, emptyList()).level)
+        // Kẹt 4 km ở km 100: ngoài tầm 30 km phía trước nên không tính
+        val far = TrafficRules.judge(150_000.0, 7200.0, 7200.0, listOf(iv(100_000.0, 104_000.0, Speed.JAM)))
+        assertEquals(Level.CLEAR, far.level)
+        // Đi tới km 80 thì đoạn đó nằm trong tầm → kẹt nặng (4/30 = 13%)
+        val near = TrafficRules.judge(150_000.0, 7200.0, 7200.0, listOf(iv(100_000.0, 104_000.0, Speed.JAM)), posM = 80_000.0)
+        assertEquals(Level.HEAVY, near.level)
+    }
+
+    @Test fun attentionRadiusBySpeed() {
+        val jam = listOf(Interval(5_000.0, 6_200.0, Speed.JAM))
+        assertNull(TrafficRules.judge(12_000.0, 1500.0, 1400.0, jam, speedKmh = 30.0).attention) // phố: 3 km
+        val hw = TrafficRules.judge(120_000.0, 5000.0, 4900.0, jam, speedKmh = 90.0) // cao tốc: 8 km
+        assertNotNull(hw.attention); assertTrue(hw.attentionHeavy); assertEquals(5000.0, hw.attentionDistM, 1.0)
+    }
+
+    @Test fun texts() {
+        assertEquals("800 mét", TrafficRules.distText(790.0))
+        assertEquals("2,5 ki lô mét", TrafficRules.distText(2_480.0))
+        assertEquals("1 tiếng 5 phút", TrafficRules.minText(65))
+    }
+
+    @Test fun specOverride() {
+        val s = TrafficRules.spec("ket_nang_cham = 40")
+        assertEquals(Level.LIGHT, TrafficRules.judge(10_000.0, 1620.0, 1200.0, emptyList(), s = s).level)
+    }
+}
+
+class TrafficRouteTest {
+    @Test fun routes() {
+        assertEquals("traffic_route", Assistant.routeName("kiểm tra tình trạng giao thông đoạn đi đến thành cổ huế"))
+        assertEquals("thành cổ huế", Assistant.destOf("kiểm tra tình trạng giao thông đoạn đi đến thành cổ huế"))
+        assertEquals("traffic_route", Assistant.routeName("đường đến sân bay Đà Nẵng có kẹt không"))
+        assertEquals("sân bay Đà Nẵng", Assistant.destOf("đường đến sân bay Đà Nẵng có kẹt không"))
+        assertEquals("traffic_when", Assistant.routeName("khi nào sẽ gặp kẹt xe"))
+        assertEquals("traffic_when", Assistant.routeName("còn bao xa nữa thì gặp kẹt xe"))
+        assertEquals("traffic_where", Assistant.routeName("đoạn đường nào đang kẹt xe"))
+        assertEquals("traffic_where", Assistant.routeName("kẹt xe ở đâu vậy em"))
+        assertEquals("traffic", Assistant.routeName("giao thông hôm nay thế nào"))
+        assertEquals("llm", Assistant.routeName("đi từ đà nẵng đến huế mất bao nhiêu km"))
+    }
+
+    @Test fun roadNames() {
+        assertEquals("Hùng Vương", Traffic.roadFromInstruction("Rẽ phải vào Hùng Vương"))
+        assertEquals("QL1A", Traffic.roadFromInstruction("Tiếp tục đi theo QL1A"))
+        assertNull(Traffic.roadFromInstruction("Rẽ trái"))
+        assertEquals("đường Hùng Vương", Traffic.roadLabel("Hùng Vương"))
+        assertEquals("Quốc lộ 1A", Traffic.roadLabel("Quốc lộ 1A"))
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [33])
+class TrafficParseTest {
+    @Test fun parseRoutesResponse() {
+        // Tuyến thẳng 4 điểm, đoạn giữa kẹt
+        val enc = encode(listOf(16.3196 to 107.7747, 16.3296 to 107.7747, 16.3396 to 107.7747, 16.3496 to 107.7747))
+        val json = """{"routes":[{"distanceMeters":3340,"duration":"900s","staticDuration":"600s",
+            "polyline":{"encodedPolyline":"${enc.replace("\\", "\\\\")}"},
+            "travelAdvisory":{"speedReadingIntervals":[{"endPolylinePointIndex":1,"speed":"NORMAL"},
+              {"startPolylinePointIndex":1,"endPolylinePointIndex":2,"speed":"TRAFFIC_JAM"},
+              {"startPolylinePointIndex":2,"endPolylinePointIndex":3,"speed":"NORMAL"}]},
+            "legs":[{"steps":[{"distanceMeters":1100,"navigationInstruction":{"instructions":"Đi về hướng Bắc trên QL1A"}},
+              {"distanceMeters":2240,"navigationInstruction":{"instructions":"Rẽ phải vào Hùng Vương"}}]}]}]}"""
+        val loc = Location("t").apply { latitude = 16.3196; longitude = 107.7747 }
+        val t = Traffic.parse(json, "Huế", loc)!!
+        assertEquals(3340.0, t.totalM, 1.0)
+        assertEquals(1, t.intervals.count { it.speed == Speed.JAM })
+        val v = TrafficRules.judge(t.totalM, t.durationS, t.staticS, t.intervals)
+        assertEquals(Level.HEAVY, v.level) // chậm 50%
+        assertEquals(1, v.jamsAhead.size)
+        assertEquals("đường Hùng Vương", Traffic.roadAt(t, v.jamsAhead[0]))
+        val mid = Location("t").apply { latitude = 16.3396; longitude = 107.7747 }
+        assertTrue(Traffic.posOn(t, mid) > 2000)
+    }
+
+    private fun encode(pts: List<Pair<Double, Double>>): String {
+        val sb = StringBuilder(); var pl = 0L; var pg = 0L
+        fun enc(v: Long) { var x = if (v < 0) (v shl 1).inv() else v shl 1; while (x >= 0x20) { sb.append(((0x20 or (x and 0x1f).toInt()) + 63).toChar()); x = x shr 5 }; sb.append((x + 63).toInt().toChar()) }
+        for ((a, b) in pts) { val la = Math.round(a * 1e5); val lo = Math.round(b * 1e5); enc(la - pl); enc(lo - pg); pl = la; pg = lo }
+        return sb.toString()
+    }
+}

@@ -1,0 +1,145 @@
+package vn.duy.trolygiongnoi
+
+import kotlin.math.roundToInt
+
+/**
+ * Bộ quy tắc phân loại kẹt xe (Duy chốt 2026-12-21). Không gọi mạng, để kiểm thử được.
+ * Dữ liệu vào là các đoạn tốc độ trên tuyến (đã đổi ra mét tính từ điểm xuất phát).
+ */
+object TrafficRules {
+    enum class Speed { NORMAL, SLOW, JAM }
+    enum class Level { CLEAR, BUSY, LIGHT, HEAVY }
+
+    data class Interval(val startM: Double, val endM: Double, val speed: Speed) { val len get() = endM - startM }
+    data class Jam(val startM: Double, val endM: Double) { val len get() = endM - startM; val midM get() = (startM + endM) / 2 }
+
+    data class Verdict(
+        val level: Level,
+        val delayMin: Int,
+        val delayPct: Int,
+        val suggestDetour: Boolean,
+        val totalMin: Int,
+        val remainingM: Double,
+        val jamsAhead: List<Jam>,
+        /** Đoạn kẹt gần nhất phía trước trong bán kính cảnh báo. */
+        val attention: Jam?,
+        /** Đoạn cần chú ý đủ dài để báo "sắp đến nơi kẹt nặng". */
+        val attentionHeavy: Boolean,
+        val attentionDistM: Double,
+        val longTrip: Boolean,
+    )
+
+    const val DEFAULT_SPEC = """dong_xe_cham = 10
+dong_xe_slow = 30
+ket_nhe_cham = 20
+ket_nhe_doan = 5
+ket_nang_cham = 30
+ket_nang_doan = 10
+doi_duong_cham = 50
+chuyen_dai_km = 50
+ket_nhe_phut = 10
+ket_nang_phut = 20
+tam_xet_km = 30
+canh_bao_pho_km = 3
+canh_bao_quoc_lo_km = 5
+canh_bao_cao_toc_km = 8
+doan_nang_pho_m = 500
+doan_nang_m = 1000
+doan_nang_pct = 15
+bo_doan_ngan_m = 300
+gop_doan_m = 200"""
+
+    class Spec(map: Map<String, Double>) {
+        private val m = parse(DEFAULT_SPEC) + map
+        operator fun get(k: String) = m[k] ?: 0.0
+    }
+
+    fun parse(text: String): Map<String, Double> = text.lines().mapNotNull { line ->
+        val p = line.substringBefore('#').split('=', ':').map { it.trim() }
+        if (p.size == 2) p[1].replace(',', '.').toDoubleOrNull()?.let { p[0] to it } else null
+    }.toMap()
+
+    fun spec(text: String) = Spec(parse(text))
+
+    /** Gộp các đoạn kẹt cách nhau dưới [gap] mét, rồi bỏ đoạn ngắn hơn [minLen] mét. */
+    fun cleanJams(intervals: List<Interval>, gap: Double, minLen: Double): List<Jam> {
+        val out = mutableListOf<Jam>()
+        for (i in intervals.filter { it.speed == Speed.JAM && it.len > 0 }.sortedBy { it.startM }) {
+            val last = out.lastOrNull()
+            if (last != null && i.startM - last.endM < gap) out[out.lastIndex] = Jam(last.startM, maxOf(last.endM, i.endM))
+            else out += Jam(i.startM, i.endM)
+        }
+        return out.filter { it.len >= minLen }
+    }
+
+    private fun clip(startM: Double, endM: Double, from: Double, to: Double) = (minOf(endM, to) - maxOf(startM, from)).coerceAtLeast(0.0)
+
+    /**
+     * Phân loại chuyến đi.
+     * [posM]: vị trí hiện tại trên tuyến (mét từ điểm đầu), [speedKmh]: tốc độ GPS (null nếu không đo được).
+     */
+    fun judge(
+        totalM: Double, durationS: Double, staticS: Double, intervals: List<Interval>,
+        posM: Double = 0.0, speedKmh: Double? = null, s: Spec = Spec(emptyMap()),
+    ): Verdict {
+        val remaining = (totalM - posM).coerceAtLeast(0.0)
+        val longTrip = totalM >= s["chuyen_dai_km"] * 1000
+        // Chuyến dài chỉ xét phần phía trước trong tầm [tam_xet_km]: kẹt ở quá xa thì tới nơi có thể đã hết
+        val windowEnd = if (longTrip) minOf(totalM, posM + s["tam_xet_km"] * 1000) else totalM
+        val considered = (windowEnd - posM).coerceAtLeast(1.0)
+        val jams = cleanJams(intervals, s["gop_doan_m"], s["bo_doan_ngan_m"]).filter { it.endM > posM }
+        val jamM = jams.sumOf { clip(it.startM, it.endM, posM, windowEnd) }
+        val slowM = intervals.filter { it.speed == Speed.SLOW }.sumOf { clip(it.startM, it.endM, posM, windowEnd) }
+        val jamPct = jamM / considered * 100
+        val slowPct = slowM / considered * 100
+
+        val delayS = (durationS - staticS).coerceAtLeast(0.0)
+        val delayPct = if (staticS > 0) delayS / staticS * 100 else 0.0
+        val delayMin = (delayS / 60).roundToInt()
+
+        var level = Level.CLEAR
+        if (delayPct >= s["dong_xe_cham"] || slowPct >= s["dong_xe_slow"]) level = Level.BUSY
+        if (delayPct >= s["ket_nhe_cham"] || jamPct >= s["ket_nhe_doan"] || (longTrip && delayMin >= s["ket_nhe_phut"])) level = Level.LIGHT
+        if (delayPct >= s["ket_nang_cham"] || jamPct >= s["ket_nang_doan"] || (longTrip && delayMin >= s["ket_nang_phut"])) level = Level.HEAVY
+
+        // Bán kính cảnh báo theo tốc độ: phố 3 km, quốc lộ 5 km, cao tốc 8 km
+        val city = when {
+            speedKmh != null -> speedKmh <= 40
+            else -> !longTrip
+        }
+        val radius = when {
+            speedKmh != null && speedKmh > 70 -> s["canh_bao_cao_toc_km"]
+            speedKmh != null && speedKmh > 40 -> s["canh_bao_quoc_lo_km"]
+            speedKmh == null && longTrip -> s["canh_bao_quoc_lo_km"]
+            else -> s["canh_bao_pho_km"]
+        } * 1000
+        val att = jams.firstOrNull { it.startM - posM <= radius }
+        val attDist = att?.let { (it.startM - posM).coerceAtLeast(0.0) } ?: 0.0
+        val heavyLen = if (city) s["doan_nang_pho_m"] else s["doan_nang_m"]
+        val attHeavy = att != null && (att.len >= heavyLen || att.len >= totalM * s["doan_nang_pct"] / 100)
+
+        return Verdict(
+            level = level, delayMin = delayMin, delayPct = delayPct.roundToInt(),
+            suggestDetour = delayPct > s["doi_duong_cham"],
+            totalMin = (durationS / 60).roundToInt(), remainingM = remaining,
+            jamsAhead = jams, attention = att, attentionHeavy = attHeavy, attentionDistM = attDist, longTrip = longTrip,
+        )
+    }
+
+    /** Đọc quãng đường cho tự nhiên: "800 mét", "2,5 ki lô mét". */
+    fun distText(m: Double): String = when {
+        m < 950 -> "${(maxOf(m, 50.0) / 50).roundToInt() * 50} mét"
+        m < 9_950 -> {
+            val km = (m / 100).roundToInt() / 10.0
+            if (km % 1.0 == 0.0) "${km.toInt()} ki lô mét" else "${km.toString().replace('.', ',')} ki lô mét"
+        }
+        else -> "${(m / 1000).roundToInt()} ki lô mét"
+    }
+
+    fun minText(min: Int): String = when {
+        min < 1 -> "chưa tới 1 phút"
+        min < 60 -> "$min phút"
+        min % 60 == 0 -> "${min / 60} tiếng"
+        else -> "${min / 60} tiếng ${min % 60} phút"
+    }
+}

@@ -1,8 +1,8 @@
 {
-  "versionCode": 19,
-  "versionName": "0.15.1",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.15.1.apk",
-  "notes": "Android Auto: không còn nhảy qua lại với YouTube Music; logo báo, nút Micro, câu đang đọc dưới tiêu đề.",
+  "versionCode": 20,
+  "versionName": "0.16.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.16.0.apk",
+  "notes": "Kiểm tra kẹt xe theo tuyến bằng Google Routes API: \"kiểm tra giao thông đến…\", \"khi nào gặp kẹt\", \"đoạn nào đang kẹt\".",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",

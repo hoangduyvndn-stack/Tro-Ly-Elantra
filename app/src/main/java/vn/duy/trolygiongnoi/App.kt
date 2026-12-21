@@ -53,6 +53,7 @@ class App : Application() {
     lateinit var wake: WakeEngine; private set
     lateinit var asr: VietAsr; private set
     lateinit var memory: MemoryStore; private set
+    val traffic by lazy { Traffic(this) }
 
     override fun onCreate() {
         super.onCreate()
