@@ -1,8 +1,8 @@
 {
-  "versionCode": 20,
-  "versionName": "0.16.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.16.0.apk",
-  "notes": "Kiểm tra kẹt xe theo tuyến bằng Google Routes API: \"kiểm tra giao thông đến…\", \"khi nào gặp kẹt\", \"đoạn nào đang kẹt\".",
+  "versionCode": 21,
+  "versionName": "0.17.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.17.0.apk",
+  "notes": "Gemini 3.5 Flash-Lite cho trò chuyện (quá 2,5 giây thì chuyển sang Gemma), nút gõ lệnh bằng tay, phiên bản và kiểm tra cập nhật trong Cấu hình.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",

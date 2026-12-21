@@ -90,6 +90,18 @@
             android:contentDescription="Micro"
             android:elevation="8dp"
             android:src="@drawable/ic_mic" />
+
+        <ImageButton
+            android:id="@+id/btnType"
+            android:layout_width="52dp"
+            android:layout_height="52dp"
+            android:layout_gravity="bottom|end"
+            android:layout_margin="12dp"
+            android:background="@drawable/btn_bg"
+            android:contentDescription="Gõ lệnh bằng tay"
+            android:padding="12dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_keyboard" />
     </FrameLayout>
 
     <TextView

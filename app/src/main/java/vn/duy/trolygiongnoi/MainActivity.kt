@@ -175,6 +175,7 @@ class MainActivity : Activity(), Speaker.Listener {
         app.speaker.listener = this
 
         btnMic.setOnClickListener { if (listening) stopListening() else startListening() }
+        findViewById<View>(R.id.btnType).setOnClickListener { typeCommand() }
         btnPause.setOnClickListener {
             when (app.speaker.state) {
                 Speaker.State.PLAYING -> app.speaker.pause()
@@ -452,6 +453,37 @@ class MainActivity : Activity(), Speaker.Listener {
             assistant.handle(text, all.map { app.voice.correct(it) })
         }
         override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    /** Gõ lệnh bằng tay thay cho nói (để thử các tính năng). Lệnh đi đúng đường như khi nói. */
+    private fun typeCommand() {
+        if (listening) stopListening()
+        val input = android.widget.EditText(this).apply {
+            hint = "Ví dụ: kiểm tra giao thông đến thành cổ Huế"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+            isSingleLine = true
+            setPadding(48, 32, 48, 32)
+        }
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setTitle("Gõ lệnh cho ${AppConfig.raw("ten").ifBlank { "Elantra" }}")
+            .setView(input)
+            .setPositiveButton("Gửi") { _, _ -> sendTyped(input.text.toString()) }
+            .setNegativeButton("Huỷ", null)
+            .create()
+        input.setOnEditorActionListener { _, _, _ -> sendTyped(input.text.toString()); dlg.dismiss(); true }
+        dlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dlg.show()
+        input.requestFocus()
+    }
+
+    private fun sendTyped(raw: String) {
+        val text = raw.trim()
+        if (text.isBlank()) return
+        if (Assistant.isStop(text)) { stopSession(); return }
+        userLine = text
+        controls.visibility = View.VISIBLE
+        assistant.handle(text)
     }
 
     private fun showConversation(answer: String) {

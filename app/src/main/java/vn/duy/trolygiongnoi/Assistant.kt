@@ -566,8 +566,10 @@ class Assistant(
         intro: String? = null,
         fetch: (suspend () -> String)? = null,
     ) {
+        // Trò chuyện / quản gia: thử Gemini trên mạng trước, không kịp thì Gemma trên máy
+        val cloud = model === app.butler && app.gemini.usable
         val st = model.state.value
-        if (st !is LlmManager.State.Ready) {
+        if (!cloud && st !is LlmManager.State.Ready) {
             reply(
                 when (st) {
                     is LlmManager.State.Loading -> AppConfig.text("ai_dang_khoi_dong")
@@ -601,7 +603,7 @@ class Assistant(
                         "Dựa vào thông tin trên để trả lời. Nói rõ là theo thông tin lúc mấy giờ, từ nguồn nào. " +
                         "Ưu tiên thông tin vừa tra; nếu chưa đủ thì bổ sung bằng hiểu biết của bạn. Trả lời gọn, vào thẳng ý chính.\n$prompt"
                 }
-                suspend fun run(p: String, f: Boolean) = model.ask(p, f).collect { delta ->
+                fun consume(delta: String) {
                     full.append(delta)
                     val clean = sanitize(full.toString())
                     onText(clean)
@@ -612,9 +614,30 @@ class Assistant(
                         spoken = cut
                     }
                 }
-                runCatching { run(prompt, fresh) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                suspend fun run(p: String, f: Boolean) = model.ask(p, f).collect { consume(it) }
+                var answered = false
+                if (cloud) {
+                    try {
+                        app.gemini.ask(AppConfig.systemPrompt(), prompt, fresh) { consume(it) }
+                        answered = sanitize(full.toString()).isNotBlank()
+                    } catch (e: GeminiClient.Failed) {
+                        // Gemini không kịp: nói một câu đệm rồi để Gemma trả lời
+                        if (full.isEmpty()) {
+                            if (model.state.value !is LlmManager.State.Ready) {
+                                speaker.append(AppConfig.fill("Dạ, mạng đang chậm mà bộ não trên máy của {xung} chưa sẵn sàng, {goi} hỏi lại sau chút nha."))
+                                return@launch
+                            }
+                            speaker.append(AppConfig.pickVariant("gemini_dem", listOf(
+                                AppConfig.fill("Để {xung} nghĩ chút nha {goi}."),
+                                AppConfig.fill("Dạ, {goi} chờ {xung} xíu."),
+                                AppConfig.fill("Dạ, để {xung} xem nha."),
+                            )))
+                        } else answered = true
+                    }
+                }
+                if (!answered) runCatching { run(prompt, fresh) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                 // Trả lời rỗng (thường do hội thoại/dữ liệu quá dài): thử lại một lần với hội thoại mới, câu hỏi gọn
-                if (sanitize(full.toString()).isBlank()) {
+                if (sanitize(full.toString()).isBlank() && model.state.value is LlmManager.State.Ready) {
                     full.clear()
                     run(AppConfig.contextLine() + "\n" + question + "\n(Trả lời ngắn gọn bằng hiểu biết của bạn.)", true)
                 }

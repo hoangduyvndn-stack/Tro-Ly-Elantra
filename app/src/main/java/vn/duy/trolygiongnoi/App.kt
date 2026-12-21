@@ -54,6 +54,7 @@ class App : Application() {
     lateinit var asr: VietAsr; private set
     lateinit var memory: MemoryStore; private set
     val traffic by lazy { Traffic(this) }
+    val gemini = GeminiClient()
 
     override fun onCreate() {
         super.onCreate()

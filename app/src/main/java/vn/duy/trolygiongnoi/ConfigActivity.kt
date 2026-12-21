@@ -17,6 +17,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 
 /** Màn hình Cấu hình: các mục thu gọn theo nhóm việc. Lưu là có hiệu lực ngay. */
 class ConfigActivity : Activity() {
@@ -24,7 +25,10 @@ class ConfigActivity : Activity() {
     private val inputs = linkedMapOf<String, () -> String>()
     private var asrJob: kotlinx.coroutines.Job? = null
 
-    override fun onDestroy() { asrJob?.cancel(); super.onDestroy() }
+    override fun onDestroy() { asrJob?.cancel(); uiScope.cancel(); updater?.release(); super.onDestroy() }
+    private var updater: Updater? = null
+    private val uiScope = kotlinx.coroutines.MainScope()
+    private fun lifecycleScopeLaunch(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = uiScope.launch(block = block)
     private val dp get() = resources.displayMetrics.density
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,6 +61,24 @@ class ConfigActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         body.addView(muted("Chạm vào từng mục để mở. Lưu xong là dùng ngay."))
+
+        // Phiên bản + kiểm tra cập nhật
+        val ver = runCatching { packageManager.getPackageInfo(packageName, 0) }.getOrNull()
+        val verInfo = muted("Phiên bản hiện tại: ${ver?.versionName ?: "?"} (mã ${ver?.longVersionCode ?: "?"})")
+        body.addView(verInfo)
+        body.addView(button("Kiểm tra cập nhật") {
+            verInfo.text = "Đang kiểm tra bản mới…"
+            lifecycleScopeLaunch {
+                val ok = RemoteConfig.fetch(this@ConfigActivity, (application as App).prefs.configUrl)
+                val u = RemoteConfig.update
+                verInfo.text = "Phiên bản hiện tại: ${ver?.versionName} (mã ${ver?.longVersionCode})" + when {
+                    !ok -> "\nChưa kiểm tra được (kiểm tra mạng)."
+                    u != null && u.versionCode > (ver?.longVersionCode ?: 0L) -> "\nCó bản mới ${u.versionName}."
+                    else -> "\nĐang dùng bản mới nhất."
+                }
+                if (ok) (updater ?: Updater(this@ConfigActivity).also { updater = it }).checkAndPrompt(manual = true)
+            }
+        }.withTopMargin())
 
         val sections = linkedMapOf<String, LinearLayout>()
         for (f in AppConfig.FIELDS) {
@@ -111,6 +133,24 @@ class ConfigActivity : Activity() {
             box.addView(button("Xem / xoá từng ghi nhớ") { showFacts() }.withTopMargin())
             box.addView(button("Thêm ghi nhớ") { addFactDialog() }.withTopMargin())
             box.addView(button("Xoá toàn bộ bộ nhớ") { confirmClearMemory() }.withTopMargin())
+        }
+
+        // Trợ lý: thử Gemini
+        sections[AppConfig.G_AI]?.let { box ->
+            val gInfo = muted("")
+            box.addView(gInfo)
+            box.addView(button("Thử Gemini (lưu khoá trước)") {
+                val app = application as App
+                if (!app.gemini.enabled) gInfo.text = "Chưa nhập khoá Gemini hoặc đang tắt Gemini."
+                else lifecycleScopeLaunch {
+                    gInfo.text = "Đang hỏi Gemini…"
+                    val t0 = System.currentTimeMillis()
+                    val r = runCatching { app.gemini.ask("Trả lời đúng một câu ngắn bằng tiếng Việt.", "Chào bạn, bạn là ai?", fresh = true) { } }
+                    val ms = System.currentTimeMillis() - t0
+                    app.gemini.reset()
+                    gInfo.text = r.fold({ "Gemini trả lời sau $ms ms: ${it.trim().take(120)}" }, { "Gemini lỗi: ${it.message?.take(160)}" })
+                }
+            }.withTopMargin())
         }
 
         // Nâng cao

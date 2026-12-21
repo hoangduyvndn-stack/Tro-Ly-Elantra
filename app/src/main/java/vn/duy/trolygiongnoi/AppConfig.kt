@@ -49,6 +49,12 @@ object AppConfig {
             Type.LONG,
             "Công việc, xe đang đi, sở thích, gia đình, gu nhạc, thói quen… Chỉ lưu trong điện thoại.",
         ),
+        Field("gemini_bat", G_AI, "Dùng Gemini trên mạng cho trò chuyện (nhanh hơn, cần mạng)", "true", Type.BOOL),
+        Field("gemini_key", G_AI, "Khoá Gemini API", "", secret = true,
+            help = "Lấy miễn phí ở aistudio.google.com. Khoá chỉ lưu trong máy."),
+        Field("gemini_mo_hinh", G_ADV, "Tên mô hình Gemini", GeminiClient.DEFAULT_MODEL),
+        Field("gemini_cho_ms", G_ADV, "Chờ Gemini tối đa (mili giây) rồi chuyển sang Gemma", "2500", Type.NUMBER),
+        Field("gemini_tam_bo_phut", G_ADV, "Gemini lỗi thì tạm bỏ qua (phút)", "5", Type.NUMBER),
         Field("mo_hinh", G_AI, "Mô hình AI", "hybrid", Type.CHOICE,
             "Kết hợp: E2B lo đọc báo cho nhanh, E4B lo trò chuyện cho thông minh. Chỉ một mô hình thì nhẹ RAM hơn.",
             options = listOf(
