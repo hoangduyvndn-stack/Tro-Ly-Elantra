@@ -20,8 +20,8 @@ android {
         applicationId = "vn.duy.trolygiongnoi"
         minSdk = 31
         targetSdk = 36
-        versionCode = 27
-        versionName = "0.22.0"
+        versionCode = 29
+        versionName = "0.22.2"
         buildConfigField("String", "CONFIG_URL", "\"https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/main/config.json\"")
         ndk { abiFilters += listOf("arm64-v8a") }
     }

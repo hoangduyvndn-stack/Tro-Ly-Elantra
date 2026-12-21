@@ -1,8 +1,8 @@
 {
-  "versionCode": 27,
-  "versionName": "0.22.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.22.0.apk",
-  "notes": "Hỏi \"tuyến đường nào hợp lý nhất\" thì so các tuyến TomTom. Câu nói thêm vị trí (vd. \"ở phường Hải Vân\") được ghép để tìm lại nơi đến, có tìm bằng bản đồ của máy. AI không còn tự trả lời quãng đường, kẹt xe khi chưa có dữ liệu TomTom. Tin về \"xe Elantra\" lọc đúng chữ Elantra.",
+  "versionCode": 29,
+  "versionName": "0.22.2",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.22.2.apk",
+  "notes": "Câu hỏi mới không còn bị ghép vào nơi đến cũ. Tin theo chủ đề không còn lẫn sang tin xe (GTA là game, RAM là công nghệ, Avenger là phim), không có tin thì nói thẳng. Nói \"stop\"/\"dừng lại\" thì Elantra thôi nói và nghe anh.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",

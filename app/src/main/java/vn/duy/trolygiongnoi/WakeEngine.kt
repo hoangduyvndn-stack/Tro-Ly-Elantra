@@ -30,7 +30,8 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class WakeEngine(private val context: Context, private val voice: VoiceProfile, private val asr: VietAsr) {
 
-    enum class Kind { WAKE, STOP }
+    /** WAKE = "Elantra ơi"; STOP = "Stop Elantra"/"Elantra tắt" (huỷ hẳn); HUSH = "stop"/"dừng lại" khi đang đọc (dừng nói rồi nghe anh). */
+    enum class Kind { WAKE, STOP, HUSH }
 
     interface Listener {
         /** [command]: phần anh nói tiếp ngay sau tên, ví dụ "Elantra ơi đọc tin tức" → "đọc tin tức". */
@@ -98,15 +99,15 @@ class WakeEngine(private val context: Context, private val voice: VoiceProfile, 
                 val hit = WakeMatcher.find(text, voice.wakeAliases)
                     ?: if (speakingProbe?.invoke() == true && text.split(' ').size <= 7 && Assistant.isStop(text) &&
                         !Assistant.fold(speechProbe?.invoke().orEmpty().lowercase()).contains(Assistant.fold(text.lowercase()))
-                    ) WakeMatcher.Hit(0, 0, stop = true, command = "") // đang đọc mà anh nói "dừng lại" thì dừng, không cần gọi tên
+                    ) WakeMatcher.Hit(0, 0, stop = true, command = HUSH_MARK) // đang đọc mà anh nói "dừng lại" thì dừng rồi nghe, không cần gọi tên
                     else return@execute
                 if (!hit.stop && selfSaysName()) return@execute
                 val now = System.currentTimeMillis()
                 if (now - lastFire < 1500) return@execute
                 lastFire = now
-                val kind = if (hit.stop) Kind.STOP else Kind.WAKE
+                val kind = if (hit.stop && hit.command == HUSH_MARK) Kind.HUSH else if (hit.stop) Kind.STOP else Kind.WAKE
                 val (ok, score) = voice.verify(if (samples.size > SR * 3) samples.copyOf(SR * 3) else samples)
-                val cmd = Assistant.capitalizeFirst(hit.command)
+                val cmd = if (kind == Kind.HUSH) "" else Assistant.capitalizeFirst(hit.command)
                 main.post { if (ok) listener?.onKeyword(kind, score, cmd) else listener?.onRejected(score) }
             } finally { pending.decrementAndGet() }
         }
@@ -262,6 +263,7 @@ class WakeEngine(private val context: Context, private val voice: VoiceProfile, 
     }
 
     companion object {
+        private const val HUSH_MARK = "\u0000hush"
         private const val TAG = "Wake"
         const val SR = 16000
     }

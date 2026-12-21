@@ -135,10 +135,8 @@ class Assistant(
         }
         // Vừa hỏi lại "nói thêm tên đường hoặc phường": câu này là phần bổ sung cho nơi đến đó
         app.traffic.recentMissing()?.let { _ ->
-            val n0 = fold(utterance.lowercase())
-            val placey = Regex("\\b(phuong|quan|huyen|duong|thanh pho|tinh|o|tai|gan|canh|khu)\\b").containsMatchIn(n0)
-            if (route in setOf("llm", "traffic", "traffic_route", "route_info", "where") && utterance.split(Regex("\\s+")).size <= 14 &&
-                (placey || !isQuestion(n0))) route = "place_clarify"
+            if (isClarification(utterance, route)) route = "place_clarify"
+            else if (route != "llm") app.traffic.clearMissing() // anh đã hỏi chuyện khác: thôi chờ vị trí
         }
         AiLog.add("Hỏi", utterance, "hiểu là: ${ROUTE_LABEL[route] ?: route}")
         if (route != "llm" || !AppConfig.bool("doan_nghe_nham")) { dispatch(route, utterance); return }
@@ -283,7 +281,8 @@ class Assistant(
         val (dest, ask) = app.traffic.recentMissing() ?: run { askLlm(utterance, withNews = false); return }
         val search = clarifiedQuery(dest, utterance)
         AiLog.add("Elantra", "tìm lại “$dest” với thông tin anh nói thêm", "tìm: $search")
-        trafficSay { app.traffic.checkRoute(dest, null, ask, search) }
+        app.traffic.clearMissing() // chỉ ghép một lần, không quanh quẩn mãi một nơi
+        trafficSay { app.traffic.checkRoute(dest, null, ask, search).also { app.traffic.clearMissing() } }
     }
 
     private fun trafficSay(block: suspend () -> String) {
@@ -526,7 +525,8 @@ class Assistant(
             val m = NewsTags.match(q, all)
             var matched = m.list
             var byAi = false
-            if (matched.isEmpty() && fastReady) { matched = runCatching { aiFilter(utterance, all.take(60)) }.getOrDefault(emptyList()); byAi = matched.isNotEmpty() }
+            // E2B đọc từng tiêu đề chỉ khi không tách được thẻ nào; đã có thẻ mà không có tin thì nói thật là chưa có
+            if (matched.isEmpty() && q.isEmpty && fastReady) { matched = runCatching { aiFilter(utterance, all.take(60)) }.getOrDefault(emptyList()); byAi = matched.isNotEmpty() }
             val label = (if (m.exact) q else m.used).label.ifBlank { topicName(utterance).removePrefix("về ") }
             val fresh = matched.filter { !ReadTracker.isRead(it.link) }
             AiLog.add("Lọc tin", "thẻ: ${q.label.ifBlank { "(không rõ)" }}, khớp ${matched.size} tin",
@@ -548,7 +548,7 @@ class Assistant(
             topicPool = fresh
             val first = fresh.take(headlineCount())
             val intro = if (m.exact || byAi) AppConfig.fill("Dạ, có ${fresh.size} tin $label, {xung} đọc ${first.size} tin mới nhất nha.")
-                else AppConfig.fill("Dạ, chưa có tin nào đúng cả ${q.label}. Có ${fresh.size} tin về $label, {xung} đọc ${first.size} tin mới nhất nha.")
+                else AppConfig.fill("Dạ, chưa có tin nào về ${q.label}. {xung} đọc ${first.size} tin $label mới nhất thay nha.")
             speakListSuspend(first, intro, header = "Tin $label: ${fresh.size} tin, mới nhất trước")
         }
     }
@@ -970,6 +970,20 @@ class Assistant(
         internal val ROUTE_BEST = Regex("(tuyen|duong|lo trinh|huong) (duong )?(nao|gi)\\b.*(hop ly|nhanh|tot|ngan|it ket|on|nen|toi uu)|nen (di|chay) (duong|tuyen|huong|loi) nao|(duong|tuyen|lo trinh) (khac|thay the|tranh|nhanh nhat|tot nhat|hop ly nhat|toi uu)|co (duong|tuyen|loi) nao khac|di (duong|loi|tuyen) nao")
         /** Có ý hỏi về đường đi, quãng đường, kẹt xe (không được để AI tự bịa). */
         internal val ROUTEISH = Regex("\\b(tuyen duong|lo trinh|duong di|di duong|duong nao|bao xa|cay so|\\d+ ?km|ket xe|tac duong|un tac|mat bao lau|bao lau (thi|moi) toi|may phut (nua|thi|moi))\\b")
+
+        /**
+         * Câu nói tiếp có phải chỉ là mẩu vị trí bổ sung ("ở phường Hải Vân", "đường Nguyễn Tất Thành") không.
+         * Câu có nơi đến mới hoặc có ý hỏi riêng ("đường đi đến Hội An có kẹt xe không") là câu hỏi mới.
+         */
+        internal fun isClarification(utterance: String, route: String): Boolean {
+            if (route !in setOf("llm", "where", "traffic", "traffic_route", "route_info")) return false
+            val n = fold(utterance.lowercase())
+            if (utterance.trim().split(Regex("\\s+")).size > 12) return false
+            if (destOf(utterance) != null) return false
+            if (isQuestion(n) || ROUTEISH.containsMatchIn(n) || Regex("\\b(ket|tac|un tac|thoi tiet|tin|bao|doc|mo|nghe)\\b").containsMatchIn(n)) return false
+            return Regex("\\b(phuong|quan|huyen|xa|duong|so nha|thanh pho|tinh|o|tai|gan|canh|khu|kiet|hem)\\b").containsMatchIn(n) ||
+                utterance.trim().split(Regex("\\s+")).size <= 6
+        }
 
         /** Ghép nơi đến cũ với phần anh nói thêm: "ori garden" + "ở phường Hải Vân". */
         internal fun clarifiedQuery(dest: String, utterance: String): String {

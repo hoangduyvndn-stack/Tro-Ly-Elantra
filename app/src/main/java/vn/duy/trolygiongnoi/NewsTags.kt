@@ -17,19 +17,22 @@ import java.util.concurrent.ConcurrentHashMap
 object NewsTags {
     data class Cat(val name: String, val query: Regex, val words: List<String>, val sources: List<String>)
 
+    /** Chỉ khớp nguyên chữ: "o to" không được khớp nhầm trong "cho tôi". */
+    private fun W(p: String) = Regex("(?<![a-z0-9])(?:$p)(?![a-z0-9])")
+
     val CATS = listOf(
-        Cat("xe hơi", Regex("xe hoi|o to|oto|\\bxe\\b|vinfast|toyota|hyundai|mo to|xe may"),
+        Cat("xe hơi", W("xe hoi|o to|oto|\\bxe\\b|vinfast|toyota|hyundai|mo to|xe may"),
             listOf("xe", "o to", "oto", "vinfast", "toyota", "hyundai", "kia", "mazda", "ford", "honda", "mitsubishi", "mercedes", "bmw", "audi",
                 "porsche", "tesla", "byd", "suv", "sedan", "ban tai", "dong co", "mo to", "lexus", "nissan", "suzuki", "peugeot", "elantra", "xe may"),
             listOf("autopro")),
-        Cat("game", Regex("game|tro choi|choi game"),
+        Cat("game", W("game|tro choi|choi game"),
             listOf("game", "gta", "steam", "playstation", "ps5", "xbox", "nintendo", "switch 2", "esports", "dlc", "minecraft", "valorant",
                 "lien minh", "epic games", "game thu", "nha phat trien"),
             listOf("vietgame")),
-        Cat("phim", Regex("phim|dien anh|rap chieu|chieu rap|movie"),
-            listOf("phim", "dien anh", "rap", "trailer", "marvel", "avengers", "oscar", "dao dien", "dien vien", "phong ve", "khoi chieu", "netflix"),
+        Cat("phim", W("phim|dien anh|rap chieu|chieu rap|movie"),
+            listOf("phim", "dien anh", "rap", "trailer", "marvel", "avengers", "oscar", "dao dien", "dien vien", "phong ve", "khoi chieu", "netflix", "avenger", "spider man", "batman", "dune", "pixar", "disney"),
             listOf("moveek")),
-        Cat("công nghệ", Regex("cong nghe|phan cung|may tinh|\\bpc\\b|dien thoai|laptop|chip|cpu|gpu|card do hoa|smartphone"),
+        Cat("công nghệ", W("cong nghe|phan cung|may tinh|\\bpc\\b|dien thoai|laptop|chip|cpu|gpu|card do hoa|smartphone"),
             listOf("cpu", "gpu", "chip", "intel", "amd", "nvidia", "rtx", "radeon", "ryzen", "laptop", "pc", "may tinh", "dien thoai", "iphone",
                 "samsung", "apple", "android", "windows", "ram", "ssd", "man hinh", "cong nghe", "smartphone", "xiaomi", "oppo", "pixel"),
             listOf("genk")),
@@ -38,19 +41,19 @@ object NewsTags {
 
     /** Ý chính hay gặp. Cùng danh sách này được đưa cho E2B để thẻ của AI và thẻ trong câu hỏi khớp nhau. */
     val CONCEPTS: List<Pair<String, Regex>> = listOf(
-        "giảm giá" to Regex("giam gia|\\bsale\\b|khuyen mai|uu dai|mien phi|\\bfree\\b|gia re|re nhat|gia soc|xa kho|giam (con|chi|toi|sau|manh)|tang mien phi"),
-        "ra mắt" to Regex("ra mat|trinh lang|cong bo|lo dien|phat hanh|mo ban|chinh thuc (ban|co mat|len ke)|ra rap|khoi chieu"),
-        "đánh giá" to Regex("danh gia|review|trai nghiem|cam nhan|so sanh|cham diem"),
-        "rò rỉ" to Regex("ro ri|\\bleak|tin don|lo anh|lo thong tin"),
-        "cập nhật" to Regex("cap nhat|\\bupdate\\b|ban va|\\bpatch\\b"),
-        "giá bán" to Regex("gia ban|gia (tu|chi|khoang|lan banh|niem yet)|trieu dong|ty dong|\\busd\\b|bao nhieu tien"),
-        "trailer" to Regex("trailer|teaser|hau truong"),
-        "phòng vé" to Regex("phong ve|doanh thu phim"),
-        "triệu hồi" to Regex("trieu hoi|thu hoi|loi ky thuat"),
-        "thị trường" to Regex("doanh so|thi truong|ban chay|thi phan"),
-        "AI" to Regex("\\bai\\b|tri tue nhan tao|chatgpt|gemini|openai|claude"),
-        "xe điện" to Regex("xe dien|\\bev\\b|tram sac|pin xe"),
-        "esports" to Regex("esports|giai dau|vo dich the gioi"),
+        "giảm giá" to W("giam gia|\\bsale\\b|khuyen mai|uu dai|mien phi|\\bfree\\b|gia re|re nhat|gia soc|xa kho|giam (con|chi|toi|sau|manh)|tang mien phi"),
+        "ra mắt" to W("ra mat|trinh lang|cong bo|lo dien|phat hanh|mo ban|chinh thuc (ban|co mat|len ke)|ra rap|khoi chieu"),
+        "đánh giá" to W("danh gia|review|trai nghiem|cam nhan|so sanh|cham diem"),
+        "rò rỉ" to W("ro ri|\\bleak|tin don|lo anh|lo thong tin"),
+        "cập nhật" to W("cap nhat|\\bupdate\\b|ban va|\\bpatch\\b"),
+        "giá bán" to W("gia ban|gia (tu|chi|khoang|lan banh|niem yet)|trieu dong|ty dong|\\busd\\b|bao nhieu tien"),
+        "trailer" to W("trailer|teaser|hau truong"),
+        "phòng vé" to W("phong ve|doanh thu phim"),
+        "triệu hồi" to W("trieu hoi|thu hoi|loi ky thuat"),
+        "thị trường" to W("doanh so|thi truong|ban chay|thi phan"),
+        "AI" to W("\\bai\\b|tri tue nhan tao|chatgpt|gemini|openai|claude"),
+        "xe điện" to W("xe dien|\\bev\\b|tram sac|pin xe"),
+        "esports" to W("esports|giai dau|vo dich the gioi"),
     )
     val CONCEPT_NAMES = CONCEPTS.map { it.first }
 
@@ -101,7 +104,9 @@ object NewsTags {
 
     // ---------------- Hiểu câu hỏi ----------------
 
-    data class Query(val cats: List<String>, val concepts: List<String>, val words: List<String>, val spoken: List<String> = words) {
+    data class Query(val cats: List<String>, val concepts: List<String>, val words: List<String>, val spoken: List<String> = words,
+                     /** Loại suy ra từ tên riêng (GTA → game, RAM → công nghệ): chỉ dùng khi nới điều kiện, không bắt buộc khớp. */
+                     val inferred: List<String> = emptyList()) {
         val isEmpty get() = cats.isEmpty() && concepts.isEmpty() && words.isEmpty()
         /** Tên ngắn để nói: "game, giảm giá". */
         val label get() = (cats + concepts + listOfNotNull(spoken.joinToString(" ").ifBlank { null })).joinToString(", ")
@@ -109,7 +114,7 @@ object NewsTags {
 
     private val STOP = setOf("doc", "cac", "nhung", "tin", "tuc", "moi", "nhat", "ve", "chu", "de", "bai", "bao", "cho", "anh", "em", "nghe", "hay",
         "di", "nhe", "nha", "lien", "quan", "doi", "sang", "chuyen", "toi", "minh", "muon", "xem", "gan", "day", "hom", "nay", "mot", "so", "vai",
-        "loai", "dang", "co", "gi", "nao", "khong", "giup", "the", "la", "cua", "va", "voi", "tim", "kiem", "loc", "danh", "sach", "noi", "dung",
+        "loai", "dang", "co", "gi", "nao", "khong", "dem", "sang", "trua", "chieu", "qua", "mai", "tuan", "thang", "hien", "tai", "bay", "gio", "luc", "ngay", "som", "vua", "roi", "tim", "kiem", "giup", "the", "la", "cua", "va", "voi", "tim", "kiem", "loc", "danh", "sach", "noi", "dung",
         "thong", "tin", "thu", "oi", "a", "o", "trong", "tren", "nhieu", "it", "dau", "duoc", "kia", "hon")
 
     /** "Đọc các chủ đề về các game giảm giá" → loại [game] + ý [giảm giá]. "Tin về GTA 6" → từ [gta 6]. */
@@ -124,7 +129,8 @@ object NewsTags {
         val words = rest.split(Regex("\\s+")).filter { it.length >= 2 && it !in STOP || it.any(Char::isDigit) }
         // giữ chữ gốc (có dấu, hoa thường) để đọc lên cho đúng
         val orig = utterance.split(Regex("\\s+")).map { it.trim(',', '.', '?', '!', '"') }.associateBy { f(it) }
-        return Query(cats, concepts, words, words.map { orig[it] ?: it })
+        val inferred = if (cats.isNotEmpty()) cats else CATS.filter { c -> words.any { w -> c.words.any { it == w || it.split(' ').first() == w } } }.map { it.name }
+        return Query(cats, concepts, words, words.map { orig[it] ?: it }, inferred)
     }
 
     private fun catOk(a: Article, cat: String): Boolean {
@@ -162,10 +168,11 @@ object NewsTags {
         if (q.isEmpty) return Match(emptyList(), true, q)
         val exact = run(q)
         if (exact.isNotEmpty()) return Match(exact, true, q)
+        // Nới dần nhưng không bao giờ sang loại khác: bỏ loại (giữ tên riêng/ý), rồi chỉ giữ loại anh nói hoặc suy ra từ tên riêng
         val tries = listOf(
             Query(emptyList(), q.concepts, q.words),
-            Query(q.cats, emptyList(), emptyList()),
-        ).filter { !it.isEmpty && it != q }
+            Query(q.inferred, emptyList(), emptyList()),
+        ).filter { !it.isEmpty && it.copy(spoken = q.spoken) != q }
         for (t in tries) { val r = run(t); if (r.isNotEmpty()) return Match(r, false, t) }
         return Match(emptyList(), true, q)
     }

@@ -110,6 +110,25 @@ class NewsTagsTest {
         assertEquals("headlines", Assistant.routeName("hãy đọc tin tức"))
     }
 
+    @Test fun newTopicsDoNotBecomeCars() {
+        val a = NewsTags.parseQuery("tìm cho tôi tin tức về avenger đêm nay")
+        assertTrue(a.cats.isEmpty())
+        assertEquals(listOf("avenger"), a.words)
+        assertEquals(listOf("phim"), a.inferred)
+        val g = NewsTags.parseQuery("hãy tìm cho tôi tin tức về gta 5")
+        assertTrue(g.cats.isEmpty())
+        assertEquals(listOf("game"), g.inferred)
+        val r = NewsTags.parseQuery("đọc cho tôi tin tức về thị trường ram")
+        assertEquals(listOf("thị trường"), r.concepts)
+        assertEquals(listOf("công nghệ"), r.inferred)
+        // không có tin GTA 5: chỉ nới sang tin game, không bao giờ đọc tin xe
+        val pool2 = pool + art("Toyota ra mắt mẫu xe mới", "https://autopro.com.vn/x-9.chn", 10)
+        val m = NewsTags.match(NewsTags.parseQuery("tin về Minecraft 2"), pool2)
+        assertTrue(m.list.isEmpty() || m.list.all { it.cats.contains("game") })
+        val m2 = NewsTags.match(g, pool2)
+        assertTrue(m2.list.none { it.cats.contains("xe hơi") })
+    }
+
     @Test fun elantraIsATopicWord() {
         val q = NewsTags.parseQuery("Hãy đọc tôi các tin về xe elantra")
         assertEquals(listOf("xe hơi"), q.cats)
@@ -123,6 +142,14 @@ class NewsTagsTest {
         assertEquals("ori garden phường Hải Vân", Assistant.clarifiedQuery("ori garden", "ở phường Hải Vân"))
         assertEquals(listOf("hai van"), Traffic.areaTokens("Chung cư ori garden phường hải vân"))
         assertTrue(Assistant.ROUTEISH.containsMatchIn(Assistant.fold("quãng đường từ đây về nhà bao xa")))
+        // câu trả lời ngắn về vị trí thì ghép, câu hỏi mới thì không
+        assertTrue(Assistant.isClarification("chung cư origarden ở phường hải văn", "llm"))
+        assertTrue(Assistant.isClarification("ở phường Hải Vân", "llm"))
+        assertFalse(Assistant.isClarification("đường đi đến hội an có kẹt xe không", Assistant.routeName("đường đi đến hội an có kẹt xe không")))
+        assertFalse(Assistant.isClarification("đường đi đến hội an hiện tại có kẹt xe không", "llm"))
+        assertFalse(Assistant.isClarification("đọc tin tức đi", "headlines"))
+        assertTrue(Traffic.nameMatches("chung cư origarden", "The Ori Garden"))
+        assertEquals("đường Nguyễn Thành Long, quận Liên Chiểu", Traffic.shortAddr("Nguyễn Thành Long, Nguyễn Thành Long, quận Liên Chiểu, Đà Nẵng, Việt Nam"))
     }
 
     @Test fun greetingMustMatchTimeOfDay() {

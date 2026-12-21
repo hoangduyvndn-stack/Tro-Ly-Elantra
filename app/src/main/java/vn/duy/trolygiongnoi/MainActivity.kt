@@ -75,6 +75,7 @@ class MainActivity : Activity(), Speaker.Listener {
     /** Bộ nghe nền vừa nghe thấy "Elantra ơi" hoặc "Stop Elantra". */
     fun onWakeKeyword(kind: WakeEngine.Kind, command: String = "", beep: Boolean = true) {
         if (kind == WakeEngine.Kind.STOP) { stopSession(); return }
+        if (kind == WakeEngine.Kind.HUSH) { hushAndListen(); return }
         if (listening) return
         // Đang đọc (vd. danh sách tin dài) thì dừng ngay để nghe anh nói
         cancelledByUser = true
@@ -105,6 +106,13 @@ class MainActivity : Activity(), Speaker.Listener {
         controls.visibility = View.INVISIBLE
         txtHint.text = AppConfig.text("ui_goi_y")
         cancelledByUser = false
+    }
+
+    /** "Stop" / "dừng lại": thôi nói ngay rồi nghe anh nói tiếp (khác "Stop Elantra" là huỷ hẳn). */
+    private fun hushAndListen() {
+        stopSession()
+        WakeService.beep(this)
+        btnMic.postDelayed({ if (!listening) startListening() }, 300)
     }
 
     private fun greetCar() {
@@ -491,7 +499,7 @@ class MainActivity : Activity(), Speaker.Listener {
                 if (text.isBlank()) { btnMic.postDelayed({ startListening() }, 200); return }
             }
             if (text.isBlank()) return
-            if (Assistant.isStop(text)) { stopSession(); return }
+            if (Assistant.isStop(text)) { hushAndListen(); return }
             userLine = text
             controls.visibility = View.VISIBLE
             assistant.handle(text, all.map { app.voice.correct(it) })

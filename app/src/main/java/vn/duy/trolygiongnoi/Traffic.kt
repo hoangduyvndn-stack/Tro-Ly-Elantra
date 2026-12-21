@@ -59,7 +59,7 @@ class Traffic(private val app: App) {
 
     /** Nơi vừa tìm không ra (để câu anh nói tiếp, vd. "Ori Garden ở phường Hải Vân", được ghép vào tìm lại). */
     @Volatile var missing: Triple<String, Ask, Long>? = null; private set
-    fun recentMissing(): Pair<String, Ask>? = missing?.takeIf { System.currentTimeMillis() - it.third < 3 * 60_000 }?.let { it.first to it.second }
+    fun recentMissing(): Pair<String, Ask>? = missing?.takeIf { System.currentTimeMillis() - it.third < 60_000 }?.let { it.first to it.second }
     fun clearMissing() { missing = null }
     /** Ghi chú khi nơi đến chỉ tìm được gần đúng (theo khu vực), đọc kèm câu trả lời. */
     @Volatile private var placeNote: String? = null
@@ -344,7 +344,7 @@ class Traffic(private val app: App) {
         if (geo.found != null) {
             val (label, p, exact) = geo.found
             AiLog.add("Bản đồ máy", "tìm “$dest”", "→ $label, cách ${km(p)}" + (if (!exact) " (khớp theo khu vực, không đúng tên)" else "") + "; TomTom chỉ có: $tried")
-            if (!exact) placeNote = AppConfig.fill("Dạ, {xung} chưa có đúng vị trí $nameKey, nên tính tới khu vực ${label.substringBefore(',').ifBlank { label }}.")
+            if (!exact) placeNote = AppConfig.fill("Dạ, {xung} chưa có đúng vị trí $nameKey, bản đồ chỉ tới ${shortAddr(label)}, {xung} tính tới đó nha.")
             return p.also { destCache[dest.lowercase()] = it }
         }
         AiLog.add("TomTom", "không tìm thấy đúng tên “$dest”", "chỉ có: $tried; bản đồ máy: ${geo.tried}")
@@ -372,7 +372,10 @@ class Traffic(private val app: App) {
         val byArea = if (area.isEmpty()) null else items.firstOrNull { (label, _) ->
             val f = Assistant.fold(label.lowercase()); area.all { f.contains(it) }
         }
-        GeoResult(byArea?.let { Triple(it.first, it.second, false) }, tried)
+        // Không đúng tên, không đúng khu vực (tên phường mới sau sáp nhập bản đồ chưa có): lấy kết quả đầu nếu gần (≤ 60 km),
+        // và nói rõ địa chỉ để anh tự kiểm tra
+        val near = byArea ?: items.firstOrNull { (_, p) -> here != null && haversine(here, p) < 60_000 }
+        GeoResult(near?.let { Triple(it.first, it.second, false) }, tried)
     }.getOrElse { GeoResult(null, "lỗi: ${it.message}") }
 
     private suspend fun fetch(loc: Location, dest: String): Trip = fetch(loc, dest, dest, false).first()
@@ -462,6 +465,14 @@ class Traffic(private val app: App) {
             "phuong", "xa", "thanh", "pho", "tinh", "duong", "so", "cua", "hang", "sieu", "thi", "trung", "tam", "khach", "san", "benh", "vien",
             "truong", "cho", "cho", "the", "va", "o", "tai", "toi", "den", "di", "ve", "ra", "vao", "cai", "noi", "dia", "chi")
 
+        /** "Nguyễn Thành Long, Nguyễn Thành Long, quận Liên Chiểu, Đà Nẵng, Việt Nam" → "đường Nguyễn Thành Long, quận Liên Chiểu". */
+        fun shortAddr(label: String): String {
+            val parts = label.split(',').map { it.trim() }.filter { it.isNotBlank() && !it.equals("Việt Nam", true) && !it.matches(Regex("\\d{5,6}")) }.distinct()
+            val take = parts.take(2).toMutableList()
+            if (take.isNotEmpty() && !take[0].any(Char::isDigit)) take[0] = roadLabel(take[0])
+            return take.joinToString(", ").ifBlank { label }
+        }
+
         /** Chữ chỉ khu vực anh nói thêm: "… ở phường Hải Vân" → ["hai van"]. */
         fun areaTokens(q: String): List<String> =
             Regex("(?:phuong|quan|huyen|xa|thi xa|thi tran|tp|thanh pho|tinh)\\s+([a-z0-9 ]{2,25}?)(?=\\s*(?:,|$|phuong|quan|huyen|thanh pho|tinh))")
@@ -472,10 +483,12 @@ class Traffic(private val app: App) {
         fun nameMatches(query: String, candidate: String): Boolean {
             fun toks(x: String) = Assistant.fold(x.lowercase()).split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
             val c = toks(candidate).toSet()
+            val compact = Assistant.fold(candidate.lowercase()).replace(Regex("[^a-z0-9]"), "")
             val all = toks(query)
             val key = all.filter { it !in GENERIC }.ifEmpty { all }
             if (key.isEmpty()) return false
-            return key.all { it in c }
+            // "origarden" (nghe dính chữ) vẫn khớp "Ori Garden"
+            return key.all { it in c || (it.length >= 5 && compact.contains(it)) }
         }
 
         fun haversine(a: DoubleArray, b: DoubleArray): Double {
