@@ -73,6 +73,8 @@ object AppConfig {
             "Ví dụ: game, phần cứng máy tính, thị trường xe hơi, phim chiếu rạp"),
         Field("chon_tin_theo_so_thich", G_NEWS, "Chọn tin theo sở thích", "true", Type.BOOL,
             "Tắt thì đọc tin mới nhất theo thời gian"),
+        Field("kho_tin_mb", G_NEWS, "Dung lượng kho tin lưu trong máy (MB)", "50", Type.NUMBER,
+            help = "Mỗi lần cập nhật, tin mới được thêm vào kho, tin trùng bỏ qua, tin cũ nhất bị xoá khi đầy"),
         Field("so_tieu_de", G_NEWS, "Số tin đọc mỗi lần", "5", Type.NUMBER, "Nói “tìm tin khác” để nghe thêm chừng ấy tin chưa đọc"),
         Field("doc_ten_bao", G_NEWS, "Đọc tên báo trước mỗi tiêu đề", "true", Type.BOOL),
         Field("tu_lay_tin", G_NEWS, "Tự lấy tin mới khi mở app", "true", Type.BOOL),

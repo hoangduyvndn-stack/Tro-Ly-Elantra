@@ -37,25 +37,37 @@
         <Button
             android:id="@+id/btnConfig"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginEnd="8dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
             android:background="@drawable/btn_bg"
-            android:paddingHorizontal="14dp"
+            android:paddingHorizontal="10dp"
             android:text="Cấu hình"
             android:textAllCaps="false"
             android:textColor="@color/text"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/btnHistory"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/btn_bg"
+            android:paddingHorizontal="10dp"
+            android:text="Lịch sử"
+            android:textAllCaps="false"
+            android:textColor="@color/text"
+            android:textSize="13sp" />
 
         <Button
             android:id="@+id/btnSources"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
+            android:layout_height="40dp"
             android:background="@drawable/btn_bg"
-            android:paddingHorizontal="14dp"
-            android:text="Trang truy cập"
+            android:paddingHorizontal="10dp"
+            android:text="Trang báo"
             android:textAllCaps="false"
             android:textColor="@color/text"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
     </LinearLayout>
 
     <TextView
@@ -134,42 +146,42 @@
         android:id="@+id/controls"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="8dp"
         android:orientation="horizontal"
         android:visibility="invisible">
 
         <Button
             android:id="@+id/btnPause"
             android:layout_width="0dp"
-            android:layout_height="56dp"
+            android:layout_height="40dp"
             android:layout_weight="1"
             android:background="@drawable/btn_bg"
             android:text="Tạm dừng"
             android:textAllCaps="false"
             android:textColor="@color/text"
-            android:textSize="15sp" />
+            android:textSize="14sp" />
 
         <Button
             android:id="@+id/btnCancel"
             android:layout_width="0dp"
-            android:layout_height="56dp"
+            android:layout_height="40dp"
             android:layout_marginHorizontal="8dp"
             android:layout_weight="1"
             android:background="@drawable/btn_bg"
             android:text="Huỷ"
             android:textAllCaps="false"
             android:textColor="@color/text"
-            android:textSize="15sp" />
+            android:textSize="14sp" />
 
         <Button
             android:id="@+id/btnRepeat"
             android:layout_width="0dp"
-            android:layout_height="56dp"
+            android:layout_height="40dp"
             android:layout_weight="1"
             android:background="@drawable/btn_bg"
             android:text="Lặp lại từ đầu"
             android:textAllCaps="false"
             android:textColor="@color/text"
-            android:textSize="15sp" />
+            android:textSize="14sp" />
     </LinearLayout>
 </LinearLayout>

@@ -60,17 +60,55 @@ class WebTools(private val context: Context) {
             .maxByOrNull { it.time }
     }
 
-    /** Lấy vị trí GPS chính xác (có tốc độ). */
+    fun hasFineLocation() =
+        context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Vị trí chính xác nhất lấy được lúc này: hỏi GPS và mạng cùng lúc, GPS đủ chính xác (≤ 50 m) thì dùng ngay,
+     * hết giờ thì lấy kết quả chính xác nhất. Không dùng vị trí cũ quá 3 phút (trước đây từng báo nhầm chỗ cũ trên cao tốc).
+     */
     @SuppressLint("MissingPermission")
-    suspend fun gpsFix(timeoutMs: Long = 8_000): Location? {
+    suspend fun gpsFix(timeoutMs: Long = 10_000): Location? {
         if (!hasLocationPermission()) return null
         val lm = context.getSystemService(LocationManager::class.java) ?: return null
-        if (!runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) return currentLocation()
-        return withTimeoutOrNull(timeoutMs) {
-            suspendCancellableCoroutine<Location?> { cont ->
-                lm.getCurrentLocation(LocationManager.GPS_PROVIDER, null, context.mainExecutor) { loc -> if (cont.isActive) cont.resume(loc) }
+        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+        val got = java.util.concurrent.CopyOnWriteArrayList<Location>()
+        withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine<Unit> { cont ->
+                var pending = providers.size
+                if (pending == 0) { cont.resume(Unit); return@suspendCancellableCoroutine }
+                val signal = android.os.CancellationSignal()
+                cont.invokeOnCancellation { signal.cancel() }
+                for (p in providers) runCatching {
+                    lm.getCurrentLocation(p, signal, context.mainExecutor) { loc ->
+                        if (loc != null) got += loc
+                        pending--
+                        val goodGps = loc != null && loc.provider == LocationManager.GPS_PROVIDER && loc.hasAccuracy() && loc.accuracy <= 50
+                        if (cont.isActive && (goodGps || pending == 0)) { signal.cancel(); cont.resume(Unit) }
+                    }
+                }.onFailure { pending--; if (pending == 0 && cont.isActive) cont.resume(Unit) }
             }
-        } ?: currentLocation()
+        }
+        got.minByOrNull { if (it.hasAccuracy()) it.accuracy else 9999f }?.let { return it }
+        val now = System.currentTimeMillis()
+        return listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+            .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+            .filter { now - it.time < 3 * 60_000 }
+            .minByOrNull { if (it.hasAccuracy()) it.accuracy else 9999f }
+    }
+
+    /** Địa chỉ đầy đủ ("130 Hàm Nghi, Thanh Khê, Đà Nẵng") cho câu "anh đang ở đâu". */
+    @Suppress("DEPRECATION")
+    suspend fun addressOf(loc: Location): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val a = Geocoder(context, Locale.forLanguageTag("vi-VN")).getFromLocation(loc.latitude, loc.longitude, 1)?.firstOrNull()
+                ?: return@runCatching null
+            val line = a.getAddressLine(0)?.takeIf { it.isNotBlank() }
+                ?: listOfNotNull(listOfNotNull(a.subThoroughfare, a.thoroughfare).joinToString(" ").ifBlank { null },
+                    a.subLocality, a.subAdminArea ?: a.locality, a.adminArea).distinct().joinToString(", ")
+            line.replace(Regex(",?\\s*(Việt Nam|Vietnam)\\s*$"), "").replace(Regex(",?\\s*\\d{5,6}\\s*(?=,|$)"), "").trim().trim(',')
+        }.getOrNull()?.ifBlank { null }
     }
 
     @Suppress("DEPRECATION")

@@ -192,6 +192,8 @@ class MainActivity : Activity(), Speaker.Listener {
         findViewById<Button>(R.id.btnConfig).setOnClickListener {
             startActivity(Intent(this, ConfigActivity::class.java))
         }
+        findViewById<Button>(R.id.btnHistory).setOnClickListener { showHistory() }
+        AiStatus.refresh(app)
         findViewById<Button>(R.id.btnSources).setOnClickListener {
             startActivity(Intent(this, SourcesActivity::class.java))
         }
@@ -253,21 +255,63 @@ class MainActivity : Activity(), Speaker.Listener {
 
     private fun observeStatus() {
         scope.launch {
-            combine(app.news.status, app.llmFast.state, app.llmSmart.state, app.thermal.hot) { n, a, b, _ -> Triple(n, a, b) }
+            combine(app.news.status, app.llmFast.state, app.llmSmart.state, app.thermal.hot, AiStatus.state) { n, a, b, _, _ -> Triple(n, a, b) }
                 .collect { (n, a, b) ->
                     val news = when (n) {
                         is NewsRepository.Status.Idle -> "Tin: chưa tải"
                         is NewsRepository.Status.Loading -> "Tin: đang tải ${n.done}/${n.total}"
-                        is NewsRepository.Status.Ready -> "Tin: ${n.count} bài (cập nhật ${TIME.format(Date(n.at))})"
+                        is NewsRepository.Status.Ready -> "Tin: ${n.count} bài trong kho" +
+                            (if (app.news.freshCount > 0) ", ${app.news.freshCount} bài mới nhất" else "") + " (cập nhật ${TIME.format(Date(n.at))})"
                         is NewsRepository.Status.Error -> "Tin: ${n.message}"
                     }
-                    txtStatus.text = listOf(news, modelLine("E2B đọc báo", a), modelLine("E4B quản gia", b))
-                        .joinToString("\n") + (app.speaker.initError?.let { "\n$it" } ?: "") +
-                        (if (app.thermal.hot.value) "\nMáy đang nóng (${app.thermal.batteryTemp.toInt()}°C): tạm dùng E2B cho mát" else "")
+                    val sb = android.text.SpannableStringBuilder(news).append("\n")
+                    sb.append(aiLine(a, b))
+                    app.speaker.initError?.let { sb.append("\n").append(it) }
+                    if (app.thermal.hot.value) sb.append("\nMáy đang nóng (${app.thermal.batteryTemp.toInt()}°C): tạm dùng E2B cho mát")
+                    txtStatus.text = sb
                     modelRows.forEach { it.render() }
                     modelPanel.visibility = if (modelRows.any { it.needsAction() && app.isEnabled(it.llm) }) View.VISIBLE else View.GONE
                 }
         }
+    }
+
+    /**
+     * Một dòng: AI đang dùng. "AI: Gemini"; Gemini lỗi thì gạch ngang "Gemini → Gemma E4B";
+     * đọc báo giao cho E2B (đúng thiết kế) thì không gạch: "Gemini → Gemma E2B".
+     */
+    private fun aiLine(fast: LlmManager.State, smart: LlmManager.State): CharSequence {
+        val st = AiStatus.state.value
+        val b = android.text.SpannableStringBuilder("AI: ")
+        val start = b.length
+        b.append(st.main)
+        if (st.failed) b.setSpan(android.text.style.StrikethroughSpan(), start, b.length, 0)
+        st.via?.let { b.append(" → ").append(it) }
+        // Gemma chưa sẵn sàng thì nói ngắn gọn lý do
+        val gemma = if (app.butler === app.llmSmart) smart else fast
+        if (gemma !is LlmManager.State.Ready && gemma !is LlmManager.State.Off) b.append("  (Gemma: ").append(modelLine("", gemma).removePrefix(": ")).append(")")
+        return b
+    }
+
+    private fun showHistory() {
+        val dp = resources.displayMetrics.density
+        val tv = TextView(this).apply {
+            text = AiLog.text().ifBlank { "Chưa có hoạt động nào." }
+            textSize = 13f
+            setTextIsSelectable(true)
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+        }
+        val sc = android.widget.ScrollView(this).apply { addView(tv) }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Lịch sử hoạt động (mới nhất trên cùng)")
+            .setView(sc)
+            .setPositiveButton("Đóng", null)
+            .setNeutralButton("Sao chép") { _, _ ->
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("Lịch sử Elantra", AiLog.text()))
+                toast("Đã sao chép, anh dán gửi Claude để kiểm tra")
+            }
+            .setNegativeButton("Xoá") { _, _ -> AiLog.clear() }
+            .show()
     }
 
     private fun modelLine(name: String, l: LlmManager.State) = "$name: " + when (l) {

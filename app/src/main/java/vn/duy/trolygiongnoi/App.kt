@@ -60,6 +60,7 @@ class App : Application() {
         super.onCreate()
         instance = this
         AppConfig.init(this)
+        AiLog.init(this)
         prefs = Prefs(this)
         news = NewsRepository(this, prefs)
         speaker = Speaker(this, prefs)

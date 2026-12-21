@@ -57,6 +57,10 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
     }
 
     private val cacheFile = File(context.filesDir, "news.json")
+    /** Số tin của lần cập nhật gần nhất (nằm đầu danh sách, được ưu tiên đọc). */
+    @Volatile var freshCount = 0; private set
+    @Volatile var storeBytes = 0L; private set
+    private fun hostLabel(u: String) = runCatching { java.net.URI(u).host.removePrefix("www.") }.getOrDefault(u)
     private val mutex = Mutex()
 
     @Volatile var articles: List<Article> = emptyList(); private set
@@ -97,6 +101,9 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
             items.forEachIndexed { i, l -> Log.i(TAG, "${sources[i]}: ${l.size} tin") }
             val merged = interleave(items.map { l -> l.sortedByDescending { it.time } })
                 .distinctBy { normalizeTitle(it.title) }.take(MAX_TOTAL)
+            // Kho tin cũ (đã lưu trong máy): bài đã có nội dung thì không tải lại
+            val old = articles.ifEmpty { runCatching { JSONArray(cacheFile.readText()).let { arr -> List(arr.length()) { Article.fromJson(arr.getJSONObject(it)) } } }.getOrDefault(emptyList()) }
+            val knownBody = old.filter { it.body.isNotBlank() }.associate { it.link to it.body }
             // 2) Tải nội dung từng bài (song song có giới hạn)
             val sem = Semaphore(4)
             var done = 0
@@ -104,7 +111,7 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
                 merged.map { item ->
                     async {
                         sem.withPermit {
-                            val body = runCatching { fetchBody(item.link) }.getOrDefault("")
+                            val body = knownBody[item.link] ?: runCatching { fetchBody(item.link) }.getOrDefault("")
                             synchronized(this@NewsRepository) { done++ }
                             _status.value = Status.Loading(done, merged.size)
                             item.copy(body = body.ifBlank { item.summary })
@@ -118,10 +125,30 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
                 _status.value = Status.Error("Không lấy được tin (kiểm tra mạng hoặc link)")
                 return@withContext
             }
-            articles = full
+            // 3) Gộp vào kho: tin mới lên đầu (được ưu tiên đọc), tin cũ không trùng xếp sau, giới hạn dung lượng
+            val seenLinks = full.map { it.link }.toHashSet()
+            val seenTitles = full.map { normalizeTitle(it.title) }.toHashSet()
+            val older = old.filter { it.link !in seenLinks && normalizeTitle(it.title) !in seenTitles }
+                .distinctBy { it.link }.sortedByDescending { it.time }
+            val budget = AppConfig.int("kho_tin_mb", 50).coerceIn(5, 500) * 1024L * 1024L
+            var used = 0L
+            val store = ArrayList<Article>()
+            for (a in full + older) {
+                val size = a.toJson().toString().toByteArray().size + 2L
+                if (used + size > budget) break
+                used += size; store += a
+            }
+            val oldLinks = old.map { it.link }.toHashSet()
+            val newCount = full.count { it.link !in oldLinks }
+            freshCount = full.size
+            articles = store
             lastRefresh = System.currentTimeMillis()
-            runCatching { cacheFile.writeText(JSONArray(full.map { it.toJson() }).toString()) }
-            _status.value = Status.Ready(full.size, System.currentTimeMillis())
+            runCatching { cacheFile.writeText(JSONArray(store.map { it.toJson() }).toString()) }
+            storeBytes = used
+            AiLog.add("Tin tức", "cập nhật xong, $newCount tin mới, kho ${store.size} tin",
+                items.mapIndexed { i, l -> "${hostLabel(sources[i])}: ${l.size} tin" }.joinToString(", ") +
+                    "; kho ${"%.1f".format(used / 1048576.0)} MB / ${budget / 1048576} MB")
+            _status.value = Status.Ready(store.size, System.currentTimeMillis())
         }
     }
 

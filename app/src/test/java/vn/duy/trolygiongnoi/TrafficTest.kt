@@ -76,6 +76,10 @@ class TrafficRouteTest {
         assertEquals("traffic_when", Assistant.routeName("còn bao xa nữa thì gặp kẹt xe"))
         assertEquals("traffic_where", Assistant.routeName("đoạn đường nào đang kẹt xe"))
         assertEquals("traffic_where", Assistant.routeName("kẹt xe ở đâu vậy em"))
+        assertEquals("traffic_when", Assistant.routeName("đoạn nào là kẹt gần nhất"))
+        assertEquals("traffic_when", Assistant.routeName("chỗ kẹt gần nhất ở đâu"))
+        assertEquals("traffic_where", Assistant.routeName("khúc nào đang kẹt"))
+        assertEquals("traffic_route", Assistant.routeName("kiểm tra đoạn đường đi đến cầu Rồng có kẹt không"))
         assertEquals("traffic", Assistant.routeName("giao thông hôm nay thế nào"))
         assertEquals("llm", Assistant.routeName("đi từ đà nẵng đến huế mất bao nhiêu km"))
     }
