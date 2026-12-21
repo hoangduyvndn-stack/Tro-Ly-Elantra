@@ -155,7 +155,7 @@ class ConfigActivity : Activity() {
 
         // Nâng cao
         sections[AppConfig.G_ADV]?.let { box ->
-            box.addView(muted("Có thể dùng {ten}, {chu}, {goi}, {xung}, {buoi} trong chữ."), 0)
+            box.addView(muted("Có thể dùng {ten}, {goi}, {xung}, {buoi} trong chữ."), 0)
             box.addView(button("Sao chép cấu hình (gửi cho Claude)") { copyExport() }.withTopMargin())
             box.addView(button("Khôi phục tất cả về mặc định") { confirmReset() }.withTopMargin())
         }

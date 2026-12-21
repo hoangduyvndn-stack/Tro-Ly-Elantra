@@ -131,15 +131,16 @@ class AutoMediaService : MediaLibraryService() {
 
     private fun children(parentId: String): List<MediaItem> = when {
         parentId == ROOT -> listOf(
-            folder(LATEST, "Tin mới", "${app.news.articles.size} tin"),
+            folder(LATEST, "Tin mới", "${app.news.articles.count { !ReadTracker.isRead(it.link) }} tin chưa nghe"),
             folder(TOPICS, "Chủ đề", "Công nghệ, xe, game, phim"),
             folder(QUICK, "Nghe nhanh", "Bản tin 5 tin, cập nhật tin"),
         )
-        parentId == LATEST -> app.news.articles.take(30).map { articleItem(it) }
+        parentId == LATEST -> app.news.articles.filter { !ReadTracker.isRead(it.link) }.take(30).map { articleItem(it) }
         parentId == TOPICS -> TOPIC_LIST.map { (key, name) -> folder(TOPIC + key, name) }
         parentId.startsWith(TOPIC) -> {
             val name = TOPIC_LIST.firstOrNull { TOPIC + it.first == parentId }?.second ?: ""
-            Assistant.topicMatchesStatic("tin về $name", app.news.articles).take(30).map { articleItem(it) }
+            NewsTags.match(NewsTags.parseQuery("tin về $name"), app.news.articles).list
+                .filter { !ReadTracker.isRead(it.link) }.take(30).map { articleItem(it) }
         }
         parentId == QUICK -> listOf(
             action(BRIEF, "Bản tin 5 tin mới", "Elantra đọc nhanh 5 tiêu đề"),
@@ -153,7 +154,7 @@ class AutoMediaService : MediaLibraryService() {
         val id = item.mediaId
         return when {
             id == BRIEF -> {
-                val list = app.news.articles.shuffled().take(5)
+                val list = app.news.articles.filter { !ReadTracker.isRead(it.link) }.take(30).shuffled().take(5)
                 if (list.isEmpty()) AppConfig.text("chua_co_tin")
                 else AppConfig.text("tin_mo_dau", "n" to list.size) + " " +
                     list.mapIndexed { i, a -> "Tin số ${i + 1}, ${a.source}: ${a.title.trimEnd('.')}." }.joinToString(" ")
@@ -165,7 +166,12 @@ class AutoMediaService : MediaLibraryService() {
             id.startsWith(ART) -> {
                 val a = app.news.articles.firstOrNull { it.link == id.removePrefix(ART) }
                 if (a == null) item.mediaMetadata.title?.toString().orEmpty()
-                else "${a.title.trimEnd('.')}. ${a.body.ifBlank { a.summary }}"
+                else {
+                    // Mặc định đọc tóm tắt 3 câu; bài đọc quá nửa không còn nằm trong "Tin mới"
+                    val content = Reading.textFor(a, full = false)
+                    ReadTracker.arm(a, content)
+                    "${a.title.trimEnd('.')}. $content"
+                }
             }
             else -> item.mediaMetadata.title?.toString().orEmpty()
         }
@@ -192,7 +198,7 @@ class AutoMediaService : MediaLibraryService() {
 
     private fun search(query: String): List<MediaItem> {
         val arts = app.news.articles
-        val hits = Assistant.topicMatchesStatic("tin về $query", arts).ifEmpty {
+        val hits = NewsTags.match(NewsTags.parseQuery("tin về $query"), arts).list.ifEmpty {
             val q = Assistant.fold(query.lowercase())
             arts.filter { Assistant.fold(it.title.lowercase()).contains(q) }
         }

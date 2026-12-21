@@ -130,12 +130,12 @@ class MemoryStore(context: Context) {
         if (fs.isEmpty() && ts.isEmpty()) return ""
         return buildString {
             if (fs.isNotEmpty()) {
-                appendLine("Những điều bạn đã ghi nhớ về chủ nhà (dùng khi phù hợp, đừng nhắc lại máy móc):")
-                fs.forEach { appendLine("- ${it.text}") }
+                appendLine("Những điều bạn đã ghi nhớ về người lái (dùng khi phù hợp, đừng nhắc lại máy móc):")
+                fs.forEach { appendLine("- ${AppConfig.stripName(it.text)}") }
             }
             if (ts.isNotEmpty()) {
                 appendLine("Một vài lần trò chuyện trước có liên quan:")
-                ts.forEach { appendLine("- Chủ nhà: ${it.user.take(200)} / Bạn: ${it.ai.take(200)}") }
+                ts.forEach { appendLine("- Người lái: ${it.user.take(200)} / Bạn: ${it.ai.take(200)}") }
             }
         }.trim()
     }

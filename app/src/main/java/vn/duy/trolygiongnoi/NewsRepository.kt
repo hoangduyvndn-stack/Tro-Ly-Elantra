@@ -31,14 +31,29 @@ data class Article(
     val time: Long,
     val summary: String,
     val body: String,
+    /** Loại tin lớn: game, công nghệ, xe hơi, phim, khác. */
+    val cats: List<String> = emptyList(),
+    /** Thẻ nhỏ: tên riêng (GTA VI, RTX 5090) và ý chính (giảm giá, ra mắt…). */
+    val tags: List<String> = emptyList(),
+    /** Tóm tắt 3 câu do E2B viết (trống = dùng 3 câu đầu bài). */
+    val digest: String = "",
+    /** E2B đã gắn thẻ cho bài này chưa. */
+    val aiTagged: Boolean = false,
 ) {
-    fun toJson() = JSONObject().put("t", title).put("l", link).put("s", source)
-        .put("time", time).put("sum", summary).put("b", body)
+    fun toJson(): JSONObject = JSONObject().put("t", title).put("l", link).put("s", source)
+        .put("time", time).put("sum", summary).put("b", body).apply {
+            if (cats.isNotEmpty()) put("c", JSONArray(cats))
+            if (tags.isNotEmpty()) put("tg", JSONArray(tags))
+            if (digest.isNotBlank()) put("dg", digest)
+            if (aiTagged) put("ai", true)
+        }
 
     companion object {
+        private fun strs(a: JSONArray?) = if (a == null) emptyList() else List(a.length()) { a.optString(it) }.filter { it.isNotBlank() }
         fun fromJson(o: JSONObject) = Article(
             o.getString("t"), o.getString("l"), o.getString("s"),
             o.optLong("time"), o.optString("sum"), o.optString("b"),
+            strs(o.optJSONArray("c")), strs(o.optJSONArray("tg")), o.optString("dg"), o.optBoolean("ai"),
         )
     }
 }
@@ -71,10 +86,23 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
         runCatching {
             if (!cacheFile.exists()) return@runCatching
             val arr = JSONArray(cacheFile.readText())
-            articles = List(arr.length()) { Article.fromJson(arr.getJSONObject(it)).let { a -> a.copy(title = clean(a.title)) } }
+            articles = List(arr.length()) { Article.fromJson(arr.getJSONObject(it)).let { a -> NewsTags.withKeywords(a.copy(title = clean(a.title))) } }
             _status.value = Status.Ready(articles.size, cacheFile.lastModified())
+            onUpdated?.invoke()
         }
     }
+
+    /** Cập nhật vài bài (thẻ chủ đề, tóm tắt) rồi lưu lại kho. */
+    suspend fun patch(changed: Map<String, (Article) -> Article>) = withContext(Dispatchers.IO) {
+        if (changed.isEmpty()) return@withContext
+        synchronized(this@NewsRepository) {
+            articles = articles.map { a -> changed[a.link]?.invoke(a) ?: a }
+        }
+        runCatching { cacheFile.writeText(JSONArray(articles.map { it.toJson() }).toString()) }
+    }
+
+    /** Báo cho app biết kho tin vừa đổi (để gắn chủ đề cho tin mới). */
+    var onUpdated: (() -> Unit)? = null
 
     @Volatile private var lastRefresh = 0L
 
@@ -103,7 +131,7 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
                 .distinctBy { normalizeTitle(it.title) }.take(MAX_TOTAL)
             // Kho tin cũ (đã lưu trong máy): bài đã có nội dung thì không tải lại
             val old = articles.ifEmpty { runCatching { JSONArray(cacheFile.readText()).let { arr -> List(arr.length()) { Article.fromJson(arr.getJSONObject(it)) } } }.getOrDefault(emptyList()) }
-            val knownBody = old.filter { it.body.isNotBlank() }.associate { it.link to it.body }
+            val oldByLink = old.associateBy { it.link }
             // 2) Tải nội dung từng bài (song song có giới hạn)
             val sem = Semaphore(4)
             var done = 0
@@ -111,10 +139,18 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
                 merged.map { item ->
                     async {
                         sem.withPermit {
-                            val body = knownBody[item.link] ?: runCatching { fetchBody(item.link) }.getOrDefault("")
+                            val known = oldByLink[item.link]
+                            val result = if (known != null && known.body.isNotBlank()) {
+                                // Bài đã có trong kho: giữ nội dung, thẻ chủ đề, tóm tắt và giờ thấy lần đầu
+                                item.copy(body = known.body, time = minOf(known.time.takeIf { it > 0 } ?: item.time, item.time),
+                                    cats = known.cats, tags = known.tags, digest = known.digest, aiTagged = known.aiTagged)
+                            } else {
+                                val (body, pageTime) = runCatching { fetchBody(item.link) }.getOrDefault("" to null)
+                                item.copy(body = body.ifBlank { item.summary }, time = pageTime ?: item.time)
+                            }
                             synchronized(this@NewsRepository) { done++ }
                             _status.value = Status.Loading(done, merged.size)
-                            item.copy(body = body.ifBlank { item.summary })
+                            NewsTags.withKeywords(result)
                         }
                     }
                 }.awaitAll()
@@ -130,25 +166,30 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
             val seenTitles = full.map { normalizeTitle(it.title) }.toHashSet()
             val older = old.filter { it.link !in seenLinks && normalizeTitle(it.title) !in seenTitles }
                 .distinctBy { it.link }.sortedByDescending { it.time }
+            // Gộp tin trùng giữa các báo (cùng một sự kiện, tiêu đề gần giống nhau)
+            val (unique, dropped) = dedupeStories(full + older)
             val budget = AppConfig.int("kho_tin_mb", 50).coerceIn(5, 500) * 1024L * 1024L
             var used = 0L
             val store = ArrayList<Article>()
-            for (a in full + older) {
+            for (a in unique) {
                 val size = a.toJson().toString().toByteArray().size + 2L
                 if (used + size > budget) break
                 used += size; store += a
             }
             val oldLinks = old.map { it.link }.toHashSet()
-            val newCount = full.count { it.link !in oldLinks }
-            freshCount = full.size
+            val freshUnique = unique.count { it.link in seenLinks }
+            val newCount = unique.count { it.link in seenLinks && it.link !in oldLinks }
+            freshCount = freshUnique
             articles = store
             lastRefresh = System.currentTimeMillis()
             runCatching { cacheFile.writeText(JSONArray(store.map { it.toJson() }).toString()) }
             storeBytes = used
             AiLog.add("Tin tức", "cập nhật xong, $newCount tin mới, kho ${store.size} tin",
                 items.mapIndexed { i, l -> "${hostLabel(sources[i])}: ${l.size} tin" }.joinToString(", ") +
-                    "; kho ${"%.1f".format(used / 1048576.0)} MB / ${budget / 1048576} MB")
+                    "; kho ${"%.1f".format(used / 1048576.0)} MB / ${budget / 1048576} MB" +
+                    (if (dropped.isNotEmpty()) "; gộp ${dropped.size} tin trùng: " + dropped.take(5).joinToString(" | ") { it.title.take(50) } else ""))
             _status.value = Status.Ready(store.size, System.currentTimeMillis())
+            onUpdated?.invoke()
         }
     }
 
@@ -229,8 +270,12 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
         return list.mapIndexed { i, a -> a.copy(time = now - i * 60_000L) }
     }
 
-    private fun fetchBody(url: String): String {
+    /** Tải nội dung bài; kèm giờ đăng ghi trong trang (nếu có) để xếp "mới nhất" cho đúng. */
+    private fun fetchBody(url: String): Pair<String, Long?> {
         val doc = Jsoup.parse(get(url).body(), url)
+        val pageTime = doc.selectFirst("meta[property=article:published_time], meta[itemprop=datePublished], meta[name=pubdate], meta[name=publishdate], time[datetime]")
+            ?.let { it.attr("content").ifBlank { it.attr("datetime") } }?.let { parseDateOrNull(it) }
+            ?.takeIf { it <= System.currentTimeMillis() + 3_600_000 }
         doc.select(JUNK_TAGS).remove()
         doc.select("[class~=$JUNK_ATTR], [id~=$JUNK_ATTR]").remove()
         RemoteConfig.rules.junkSelectors.forEach { sel -> runCatching { doc.select(sel).remove() } }
@@ -238,7 +283,7 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
         val container = (RemoteConfig.rules.articleSelectors + ARTICLE_SELECTORS)
             .firstNotNullOfOrNull { runCatching { doc.selectFirst(it) }.getOrNull() }
             ?: bestContainer(doc)
-            ?: return ""
+            ?: return "" to pageTime
         val paragraphs = container.select("p").ifEmpty { listOf(container) }
             .map { clean(it.text()) }
             .map { it.replace(TITLE_JUNK, "").trim() }
@@ -248,7 +293,7 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
             if (text.length + p.length > MAX_BODY) break
             text.append(p).append('\n')
         }
-        return text.toString().trim()
+        return cleanBody(text.toString()) to pageTime
     }
 
     /** Khối nào có nhiều chữ trong thẻ <p> nhất thì coi là thân bài. */
@@ -277,6 +322,12 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
         val host = runCatching { URI(url).host }.getOrNull().orEmpty().removePrefix("www.")
         return KNOWN_NAMES.entries.firstOrNull { host.contains(it.key) }?.value
             ?: host.substringBefore('.').replaceFirstChar { it.uppercase() }
+    }
+
+    private fun parseDateOrNull(s: String): Long? {
+        if (s.isBlank()) return null
+        for (f in DATE_FORMATS) runCatching { return SimpleDateFormat(f, Locale.US).parse(s.trim())!!.time }
+        return null
     }
 
     private fun parseDate(s: String): Long {
@@ -312,7 +363,7 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
         )
         /** Dòng tác giả, giờ đăng, nguồn ảnh... trong thân bài. */
         private val BYLINE = Regex(
-            """^(tác giả|người viết|bài(:| viết:)|theo|nguồn|ảnh|đăng lúc|cập nhật)\b.{0,80}$|^[\p{L}\p{N}_. ]{2,40}\s*[·•|-]\s*\d{1,2}[:h]\d{2}|^\d{1,2}[:h]\d{2}.{0,20}\d{1,2}/\d{1,2}|^(thứ (hai|ba|tư|năm|sáu|bảy)|chủ nhật),?\s+\d{1,2}/\d{1,2}""",
+            """^(tác giả|người viết|bài(:| viết:)|đăng lúc|cập nhật lúc|cập nhật:)(?!\p{L}).{0,80}$|^(nguồn|ảnh)\s*[:\-–].{0,80}$|^theo\s+[\p{L}\p{N} .&-]{2,40}$|^[\p{L}\p{N}_. ]{2,40}\s*[·•|-]\s*\d{1,2}[:h]\d{2}|^\d{1,2}[:h]\d{2}.{0,20}\d{1,2}/\d{1,2}|^(thứ (hai|ba|tư|năm|sáu|bảy)|chủ nhật),?\s+\d{1,2}/\d{1,2}""",
             RegexOption.IGNORE_CASE,
         )
 
@@ -340,8 +391,60 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
         private val AD_PARAGRAPH = listOf(
             "quảng cáo", "nội dung tài trợ", "bài viết được tài trợ", "đọc thêm", "tin liên quan",
             "theo dõi chúng tôi", "tải ứng dụng", "liên hệ quảng cáo", "bình luận", "đăng ký nhận tin",
-            "hotline", "ảnh minh họa", "ảnh minh hoạ",
+            "hotline",
         )
+
+        // ---------------- Lọc rác trong thân bài (chú thích ảnh, nguồn, tác giả, "Xem thêm") ----------------
+
+        /** Chú thích nằm giữa đoạn: "(Ảnh: Reuters)", "(Ảnh minh họa)", "(Nguồn: …)", "Ảnh: GenK". */
+        private val INLINE_JUNK = Regex(
+            """\((?:ảnh|hình|nguồn|video|clip|đồ họa|đồ hoạ|photo|source)[^()]{0,80}\)|\[(?:ảnh|hình|nguồn|video)[^\[\]]{0,80}\]""" +
+                """|(?<![\p{L}])(?:Ảnh|Hình ảnh|Nguồn ảnh|Ảnh chụp màn hình)\s*:\s*[^.!?]{1,60}$""",
+            RegexOption.IGNORE_CASE,
+        )
+        /** Cả câu/dòng là rác: "Xem thêm: …", "Đọc thêm …", "Nguồn: …", "Theo VnExpress", tên tác giả ở cuối bài. */
+        private val JUNK_LINE = Regex(
+            """^(xem thêm|đọc thêm|tham khảo thêm|xem tiếp|tin liên quan|bài liên quan|có thể bạn quan tâm|video:|clip:|>>|►|➤)""" +
+                """|^(nguồn|ảnh|hình|tác giả|người viết|biên tập|tổng hợp|lược dịch)\s*[:\-–]\s*[\p{L}\p{N} .,&/()-]{0,60}$""" +
+                """|^theo\s+[\p{L}\p{N} .&-]{2,40}$""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** Làm sạch thân bài (dùng cả cho bài đã lưu từ bản cũ). */
+        fun cleanBody(body: String): String {
+            val lines = body.split('\n').map { line ->
+                line.replace(INLINE_JUNK, "").replace(Regex("\\s{2,}"), " ").trim()
+            }.filter { l -> l.isNotBlank() && !JUNK_LINE.containsMatchIn(l) && !BYLINE.containsMatchIn(l) }
+                .toMutableList()
+            // Dòng cuối rất ngắn, không có dấu câu (thường là tên tác giả hoặc nguồn) thì bỏ
+            while (lines.isNotEmpty()) {
+                val last = lines.last()
+                val words = last.split(' ').size
+                if (lines.size > 1 && words <= 6 && !last.trimEnd().endsWith('.') && !last.trimEnd().endsWith('!') && !last.trimEnd().endsWith('?')) lines.removeAt(lines.lastIndex)
+                else break
+            }
+            return lines.joinToString("\n").trim()
+        }
+
+        private fun wordSet(title: String): Set<String> =
+            Assistant.fold(title.lowercase()).split(Regex("[^a-z0-9]+")).filter { it.length >= 2 && it !in DUP_STOP }.toSet()
+        private val DUP_STOP = setOf("va", "cua", "cho", "voi", "la", "co", "cac", "nhung", "mot", "duoc", "khi", "trong", "tai", "ve", "tu", "den", "nay", "da", "se", "thi", "bi", "nhu")
+
+        /** Giữ tin đầu tiên của mỗi câu chuyện; tin sau trùng ý (tiêu đề giống ≥ 60%) bị bỏ. */
+        fun dedupeStories(list: List<Article>, threshold: Double = 0.6): Pair<List<Article>, List<Article>> {
+            val kept = ArrayList<Article>(); val keptSets = ArrayList<Set<String>>(); val dropped = ArrayList<Article>()
+            for (a in list) {
+                val w = wordSet(a.title)
+                val dup = w.size >= 4 && keptSets.any { k ->
+                    if (k.size < 4) false else {
+                        val inter = w.count { it in k }
+                        inter.toDouble() / (w.size + k.size - inter) >= threshold
+                    }
+                }
+                if (dup) dropped += a else { kept += a; keptSets += w }
+            }
+            return kept to dropped
+        }
         private val KNOWN_NAMES = mapOf(
             "vnexpress" to "VnExpress", "tuoitre" to "Tuổi Trẻ", "thanhnien" to "Thanh Niên",
             "dantri" to "Dân Trí", "vietnamnet" to "Vietnamnet", "znews" to "Znews", "zingnews" to "Znews",

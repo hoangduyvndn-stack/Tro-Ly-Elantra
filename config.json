@@ -1,8 +1,8 @@
 {
-  "versionCode": 24,
-  "versionName": "0.20.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.20.0.apk",
-  "notes": "Câu hỏi đường đi luôn tính từ chỗ anh đứng (cách bao xa, mất bao lâu, đoạn đường đó có kẹt không); từ A đến B tính giữa A và B; Lịch sử gọn theo từng câu hỏi.",
+  "versionCode": 25,
+  "versionName": "0.21.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.21.0.apk",
+  "notes": "Tin được gắn chủ đề (game, công nghệ, xe hơi, phim + thẻ như GTA VI, giảm giá), lọc nhiều thẻ cùng lúc, mới nhất trước, bỏ bài đã nghe quá nửa. Đọc tóm tắt 3 câu, \"đọc hết bài\" để nghe cả bài. Lọc chú thích ảnh, nguồn, tác giả; lệnh \"đọc nhầm rồi\". Gộp tin trùng. Kiểm tra câu nghe nhầm bằng Gemini/E4B. Không gọi tên, tính cách xe có lý trí, chào đúng buổi.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",

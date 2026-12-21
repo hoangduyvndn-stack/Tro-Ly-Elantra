@@ -92,6 +92,37 @@ class GeminiClient {
         answer
     }
 
+    /**
+     * Một câu hỏi riêng, không lẫn vào hội thoại (đoán câu nghe nhầm, phân tích câu hỏi, lời chào, rút ghi nhớ).
+     * Quá [timeoutMs] chưa xong thì ném [Failed] để app chuyển sang Gemma.
+     */
+    suspend fun oneShot(system: String, prompt: String, maxTokens: Int = 200, timeoutMs: Long = 3000): String {
+        if (!usable) throw Failed(if (enabled) "đang tạm bỏ qua" else "chưa bật")
+        val r = withTimeoutOrNull(timeoutMs) {
+            kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                runCatching {
+                    val c = open(system, prompt, stream = false, maxTokens = maxTokens, withHistory = false, timeoutMs = timeoutMs)
+                    try {
+                        val code = c.responseCode
+                        if (code !in 200..299) throw Failed("HTTP $code ${c.errorStream?.bufferedReader()?.readText().orEmpty().take(200)}")
+                        val o = JSONObject(c.inputStream.bufferedReader().readText())
+                        val parts = o.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+                        buildString {
+                            if (parts != null) for (i in 0 until parts.length()) {
+                                val p = parts.getJSONObject(i)
+                                if (!p.optBoolean("thought")) append(p.optString("text"))
+                            }
+                        }
+                    } finally { runCatching { c.disconnect() } }
+                }
+            }
+        } ?: fail("quá $timeoutMs ms chưa có trả lời")
+        val text = r.getOrElse { fail(it.message ?: "lỗi mạng") }
+        if (text.isBlank()) fail("trả lời rỗng")
+        lastError = null
+        return text
+    }
+
     private fun fail(why: String): Nothing {
         lastError = why
         skipUntil = System.currentTimeMillis() + AppConfig.int("gemini_tam_bo_phut", 5).coerceIn(0, 60) * 60_000L
@@ -99,22 +130,25 @@ class GeminiClient {
         throw Failed(why)
     }
 
-    private fun open(system: String, prompt: String): HttpURLConnection {
+    private fun open(
+        system: String, prompt: String, stream: Boolean = true, maxTokens: Int = 600, withHistory: Boolean = true, timeoutMs: Long = 20000,
+    ): HttpURLConnection {
         val contents = JSONArray()
-        synchronized(history) {
+        if (withHistory) synchronized(history) {
             for ((role, text) in history) contents.put(JSONObject().put("role", role).put("parts", JSONArray().put(JSONObject().put("text", text))))
         }
         contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", prompt))))
-        val gen = JSONObject().put("maxOutputTokens", 600)
+        val gen = JSONObject().put("maxOutputTokens", maxTokens)
         if (!noThinkingConfig) gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
         val body = JSONObject()
             .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
             .put("contents", contents)
             .put("generationConfig", gen)
-        val u = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse")
+        val u = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:" +
+            if (stream) "streamGenerateContent?alt=sse" else "generateContent")
         val c = u.openConnection() as HttpURLConnection
         c.requestMethod = "POST"; c.doOutput = true
-        c.connectTimeout = 4000; c.readTimeout = 20000
+        c.connectTimeout = minOf(4000L, timeoutMs).toInt(); c.readTimeout = timeoutMs.toInt()
         c.setRequestProperty("Content-Type", "application/json")
         c.setRequestProperty("x-goog-api-key", key)
         c.outputStream.use { it.write(body.toString().toByteArray()) }

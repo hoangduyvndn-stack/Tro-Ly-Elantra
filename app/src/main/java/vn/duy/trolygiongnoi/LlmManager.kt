@@ -144,25 +144,36 @@ class LlmManager(private val context: Context, val spec: ModelSpec) {
     }
 
     @Volatile private var sideConversation: Conversation? = null
+    @Volatile private var bgConversation: Conversation? = null
+    @Volatile private var bgInterrupted = false
+    private val shotLock = kotlinx.coroutines.sync.Mutex()
 
-    /** Chạy một yêu cầu riêng (không lẫn vào hội thoại chính), ví dụ rút ghi nhớ. */
-    suspend fun oneShot(system: String, prompt: String, maxTokens: Int? = null, temperature: Double = 0.2): String = withContext(Dispatchers.IO) {
-        val e = engine ?: throw IllegalStateException("Mô hình chưa sẵn sàng")
-        val conv = lock.withLock {
-            e.createConversation(
-                ConversationConfig(
-                    systemInstruction = Contents.of(system),
-                    samplerConfig = SamplerConfig(topK = 20, topP = 0.9, temperature = temperature),
-                    maxOutputToken = maxTokens,
+    /**
+     * Chạy một yêu cầu riêng (không lẫn vào hội thoại chính), ví dụ rút ghi nhớ.
+     * [background] = việc nền (gắn chủ đề, tóm tắt sẵn): nhường ngay khi có việc anh đang chờ, và không bị huỷ khi anh nói lệnh mới.
+     */
+    suspend fun oneShot(system: String, prompt: String, maxTokens: Int? = null, temperature: Double = 0.2, background: Boolean = false): String = withContext(Dispatchers.IO) {
+        if (!background) { bgInterrupted = true; runCatching { bgConversation?.cancelProcess() } }
+        shotLock.withLock {
+            val e = engine ?: throw IllegalStateException("Mô hình chưa sẵn sàng")
+            val conv = lock.withLock {
+                e.createConversation(
+                    ConversationConfig(
+                        systemInstruction = Contents.of(system),
+                        samplerConfig = SamplerConfig(topK = 20, topP = 0.9, temperature = temperature),
+                        maxOutputToken = maxTokens,
+                    )
                 )
-            )
-        }
-        sideConversation = conv
-        try {
-            textOf(conv.sendMessage(prompt))
-        } finally {
-            sideConversation = null
-            runCatching { conv.close() }
+            }
+            if (background) { bgInterrupted = false; bgConversation = conv } else sideConversation = conv
+            try {
+                val text = textOf(conv.sendMessage(prompt))
+                if (background && bgInterrupted) throw IllegalStateException("nhường cho việc khác")
+                text
+            } finally {
+                if (background) bgConversation = null else sideConversation = null
+                runCatching { conv.close() }
+            }
         }
     }
 

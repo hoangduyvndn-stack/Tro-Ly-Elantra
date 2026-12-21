@@ -4,6 +4,7 @@ import android.app.Application
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class App : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -55,6 +56,7 @@ class App : Application() {
     lateinit var memory: MemoryStore; private set
     val traffic by lazy { Traffic(this) }
     val gemini = GeminiClient()
+    val tagger by lazy { NewsTagger(this) }
 
     override fun onCreate() {
         super.onCreate()
@@ -64,6 +66,9 @@ class App : Application() {
         prefs = Prefs(this)
         news = NewsRepository(this, prefs)
         speaker = Speaker(this, prefs)
+        ReadTracker.init(this, speaker)
+        // Kho tin vừa đổi: E2B gắn chủ đề cho tin mới (chạy nền, nhường khi anh đang ra lệnh)
+        news.onUpdated = { scope.launch { runCatching { tagger.tagPending() } } }
         llmFast = LlmManager(this, LlmManager.E2B)
         llmSmart = LlmManager(this, LlmManager.E4B)
         memory = MemoryStore(this)

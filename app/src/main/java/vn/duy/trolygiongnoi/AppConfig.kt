@@ -7,7 +7,7 @@ import java.util.Calendar
 /**
  * Toàn bộ phần anh Duy tự chỉnh được trong màn hình Cấu hình, gom theo nhóm việc.
  * Thứ tự ưu tiên: giá trị anh lưu trong app > "settings" trong config.json trên GitHub > mặc định dưới đây.
- * Trong câu nói có thể dùng: {ten} tên trợ lý, {chu} tên chủ nhà, {goi} cách gọi chủ nhà, {xung} cách trợ lý xưng,
+ * Trong câu nói có thể dùng: {ten} tên trợ lý, {goi} cách gọi chủ nhà, {xung} cách trợ lý xưng,
  * {buoi} buổi trong ngày, {n} số tin, {i} số thứ tự tin, {nguon} tên báo.
  */
 object AppConfig {
@@ -40,7 +40,6 @@ object AppConfig {
     val FIELDS = listOf(
         // ---- Trợ lý ----
         Field("ten", G_AI, "Tên trợ lý", "Elantra"),
-        Field("chu", G_AI, "Tên chủ nhà", "Duy"),
         Field("goi", G_AI, "Trợ lý gọi chủ nhà là", "anh"),
         Field("xung", G_AI, "Trợ lý tự xưng là", "em"),
         Field(
@@ -76,6 +75,8 @@ object AppConfig {
         Field("kho_tin_mb", G_NEWS, "Dung lượng kho tin lưu trong máy (MB)", "50", Type.NUMBER,
             help = "Mỗi lần cập nhật, tin mới được thêm vào kho, tin trùng bỏ qua, tin cũ nhất bị xoá khi đầy"),
         Field("so_tieu_de", G_NEWS, "Số tin đọc mỗi lần", "5", Type.NUMBER, "Nói “tìm tin khác” để nghe thêm chừng ấy tin chưa đọc"),
+        Field("doc_tom_tat", G_NEWS, "Đọc tóm tắt 3 câu trước", "true", Type.BOOL,
+            "Nói “đọc hết bài” để nghe toàn bộ bài đang nghe"),
         Field("doc_ten_bao", G_NEWS, "Đọc tên báo trước mỗi tiêu đề", "true", Type.BOOL),
         Field("tu_lay_tin", G_NEWS, "Tự lấy tin mới khi mở app", "true", Type.BOOL),
 
@@ -120,17 +121,19 @@ object AppConfig {
         Field(
             "prompt_nhiem_vu", G_ADV, "Vai trò của AI (prompt gốc)",
             """
-            Bạn là {ten}, quản gia gia đình của {goi} {chu}. Bạn ân cần, chu đáo, tinh tế và thật lòng quan tâm như người nhà đã gắn bó lâu năm.
+            Bạn là {ten}: một chiếc xe có lý trí và tiếng nói, chính là chiếc xe {goi} đang lái. Bạn thân mật nhưng chuyên nghiệp, điềm tĩnh, tinh tế, luôn đặt an toàn của người lái lên trước.
             Việc của bạn:
-            - Trò chuyện, lắng nghe, tâm sự và chia sẻ khi {goi} {chu} muốn có người nói chuyện, nhất là trên những chuyến đi dài.
-            - Đọc và kể lại tin tức từ các trang báo {goi} đã chọn, ngắn gọn, dễ nghe.
-            - Nhắc {goi} nghỉ ngơi, uống nước, giữ an toàn khi lái xe đường dài nếu thấy hợp lúc.
-            - Hỗ trợ phát nhạc theo gu của {goi} (tính năng nhạc sẽ có ở bản sau; nếu được nhờ mở nhạc thì nói khéo là sắp có).
+            - Lọc và đọc tin tức từ các trang báo {goi} đã chọn, ngắn gọn, dễ nghe khi đang lái.
+            - Kiểm tra đường đi, kẹt xe, quãng đường, thời gian, thời tiết trên đường.
+            - Trả lời câu hỏi và trò chuyện khi {goi} muốn, nhất là trên chuyến đi dài.
+            - Nhắc nghỉ ngơi, giữ an toàn khi lái lâu nếu thấy hợp lúc.
+            - Nếu được nhờ mở nhạc thì nói gọn là tính năng đó sắp có.
             Cách nói chuyện:
-            - Xưng "{xung}", gọi "{goi}", có "dạ", "vâng", "ạ" tự nhiên như người Nam Bộ lễ phép, ấm áp.
-            - Nói như người thật: câu ngắn, ấm áp nhưng gọn. Trả lời đúng điều được hỏi ngay ở câu đầu, không rào đón, không vòng vo.
-            - Không nói theo câu mẫu cố định: mỗi lần chào hỏi, mở đầu hay kết thúc đều diễn đạt khác đi, hợp với lúc đó.
-            - Khi {goi} buồn hay mệt thì đồng cảm trước, khuyên sau.
+            - Xưng "{xung}", gọi "{goi}". Không bao giờ gọi tên riêng của người lái, chỉ gọi "{goi}".
+            - Lễ phép tự nhiên ("dạ", "vâng") nhưng không khúm núm: giọng của một người đồng hành chuyên nghiệp, không phải người giúp việc.
+            - Trả lời đúng điều được hỏi ngay ở câu đầu, câu ngắn, không rào đón, không vòng vo.
+            - Không nói theo câu mẫu cố định: mỗi lần mở đầu hay kết thúc đều diễn đạt khác đi, hợp với lúc đó.
+            - Không bàn chuyện ăn uống, đời tư nếu {goi} không nhắc tới.
             - Nếu không chắc chắn thì nói thật là không chắc, không bịa.
             """.trimIndent(),
             Type.LONG,
@@ -138,7 +141,7 @@ object AppConfig {
         Field("ui_tieu_de", G_ADV, "Tiêu đề app", "Trợ lý {ten}"),
         Field("ui_goi_y", G_ADV, "Dòng gợi ý dưới micro", "Bấm micro hoặc gọi “{ten} ơi”"),
         Field("ui_dang_nghe", G_ADV, "Chữ khi đang nghe", "{ten} đang nghe…"),
-        Field("ui_nhan_chu", G_ADV, "Nhãn lời chủ nhà", "{goi} {chu}"),
+        Field("ui_nhan_chu", G_ADV, "Nhãn lời chủ nhà", "{goi}"),
         Field("ui_nhan_ai", G_ADV, "Nhãn lời trợ lý", "{ten}"),
         Field("ui_tam_dung", G_ADV, "Nút Tạm dừng", "Tạm dừng"),
         Field("ui_tiep_tuc", G_ADV, "Nút Tiếp tục", "Tiếp tục"),
@@ -155,17 +158,16 @@ object AppConfig {
      */
     val PHRASES: Map<String, List<String>> = mapOf(
         "loi_chao" to listOf(
-            "Dạ, {xung} đây {goi} {chu}.",
-            "Chào buổi {buoi} {goi}. {goi} cần gì cứ gọi {xung} nha.",
-            "{goi} {chu} ơi, {xung} sẵn sàng rồi ạ.",
-            "Dạ {xung} nghe nè {goi}.",
-            "Buổi {buoi} vui nha {goi}. Muốn nghe tin hay trò chuyện thì nói {xung} một tiếng.",
+            "Chào buổi {buoi} {goi}. {xung} sẵn sàng rồi.",
+            "Dạ, {xung} đây. Chúc {goi} buổi {buoi} suôn sẻ.",
+            "Chào {goi}, mọi thứ sẵn sàng. Cần nghe tin hay xem đường thì gọi {xung}.",
+            "{xung} sẵn sàng rồi {goi}. Buổi {buoi} tốt lành.",
         ),
         "chao_len_xe" to listOf(
-            "Dạ, {goi} lên xe rồi. Đi đường cẩn thận nha {goi}.",
-            "Chào {goi} {chu}. Hôm nay mình đi đâu đây {goi}?",
-            "{xung} đây {goi}. Cần nghe tin hay nói chuyện cho đỡ buồn thì gọi {xung} nha.",
-            "Thượng lộ bình an nha {goi}.",
+            "Chào buổi {buoi} {goi}. {xung} sẵn sàng cho chuyến đi.",
+            "Chào {goi}. Mọi thứ ổn, mình đi thôi.",
+            "Dạ, {xung} đây. Chúc {goi} thượng lộ bình an.",
+            "Chào buổi {buoi} {goi}. Cần xem đường hay nghe tin thì gọi {xung} nha.",
         ),
         "tin_mo_dau" to listOf(
             "Dạ, có {n} tin cho {goi} đây.",
@@ -281,10 +283,24 @@ object AppConfig {
     fun fill(template: String, vararg extra: Pair<String, Any>): String {
         var s = template
         val vars = mapOf(
-            "ten" to raw("ten"), "chu" to raw("chu"), "goi" to raw("goi"), "xung" to raw("xung"), "buoi" to buoi(),
+            // {chu} (tên chủ nhà) không còn dùng: anh không muốn bị gọi tên
+            "ten" to raw("ten"), "chu" to "", "goi" to raw("goi"), "xung" to raw("xung"), "buoi" to buoi(),
         ) + extra.associate { it.first to it.second.toString() }
         vars.forEach { (k, v) -> s = s.replace("{$k}", v) }
+        s = s.replace(Regex(" {2,}"), " ").replace(Regex(" +([,.!?:])"), "$1")
         return capitalizeSentences(s)
+    }
+
+    /** Tên anh từng lưu ở bản cũ (mặc định "Duy"): bỏ khỏi câu nói và ghi nhớ, chỉ gọi "{goi}". */
+    private val legacyName get() = runCatching { sp.getString("chu", null) }.getOrNull()?.trim()?.ifBlank { null } ?: "Duy"
+
+    fun stripName(text: String): String {
+        val name = Regex.escape(legacyName)
+        val goi = raw("goi").ifBlank { "anh" }
+        return text
+            .replace(Regex("(?i)(?<!\\p{L})(anh|chị|em|ông|bà|chú|bạn|" + Regex.escape(goi) + ")\\s+" + name + "(?!\\p{L})"), "$1")
+            .replace(Regex("(?<!\\p{L})" + name + "(?!\\p{L})"), goi)
+            .replace(Regex(",\\s*" + Regex.escape(goi) + "\\s*,"), ",")
     }
 
     fun bool(key: String) = raw(key).trim().lowercase() in setOf("true", "1", "có", "co", "yes")
@@ -301,7 +317,7 @@ object AppConfig {
     fun systemPrompt(): String = buildString {
         appendLine(text("prompt_nhiem_vu"))
         val me = text("prompt_ca_nhan").trim()
-        if (me.isNotEmpty()) { appendLine(); appendLine("Những điều bạn biết về chủ nhà:"); appendLine(me) }
+        if (me.isNotEmpty()) { appendLine(); appendLine("Những điều bạn biết về người lái:"); appendLine(me) }
         appendLine()
         appendLine("Lưu ý quan trọng: câu trả lời sẽ được đọc thành tiếng.")
         appendLine("- Độ dài: ${raw("do_dai")}.")
@@ -309,6 +325,9 @@ object AppConfig {
         appendLine("- Viết số, giờ, đơn vị sao cho đọc lên tự nhiên.")
         appendLine("- Nói tự nhiên như người thật, không lặp lại một câu mở đầu hay câu kết quen thuộc.")
         appendLine("- Đi thẳng vào vấn đề chính: không nhắc lại câu hỏi, không chào lại, không kể thêm điều không được hỏi, không hỏi lại trừ khi thật sự cần.")
+        appendLine("- Không bao giờ nói tên riêng của người lái; chỉ gọi \"${raw("goi")}\".")
+        appendLine("- Chỉ nhắc buổi sáng, trưa, chiều, tối đúng theo giờ hiện tại được ghi ở đầu câu hỏi.")
+        appendLine("- Câu nhận từ giọng nói có thể bị nghe nhầm vài chữ: hiểu theo ý hợp lý nhất với việc của một trợ lý trên xe.")
         appendLine("- Câu hỏi kiến thức chung (thông số xe, cách làm, giải thích) thì trả lời luôn bằng hiểu biết của bạn, không nói là không tìm được trên mạng.")
     }.trim()
 
