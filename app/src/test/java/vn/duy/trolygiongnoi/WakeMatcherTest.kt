@@ -51,10 +51,11 @@ class TopicTest {
             a("Giá xe VinFast VF 3 giảm mạnh", "https://autopro.com.vn/z-1234567.chn"),
             a("GTA 6 có mod mua nhà", "https://vietgame.asia/gta-6-co-mod-mua-nha-tin-game/"),
         )
-        val r = Assistant.topicMatchesStatic("đọc các tin tức mới nhất về chủ đề xe hơi", pool)
+        val tagged = pool.map { NewsTags.withKeywords(it) }
+        val r = NewsTags.match(NewsTags.parseQuery("đọc các tin tức mới nhất về chủ đề xe hơi"), tagged).list
         assertEquals(2, r.size)
         assertTrue(r.all { it.link.contains("autopro") })
-        val g = Assistant.topicMatchesStatic("tin về GTA", pool)
+        val g = NewsTags.match(NewsTags.parseQuery("tin về GTA"), tagged).list
         assertEquals("GTA 6 có mod mua nhà", g.first().title)
     }
 }

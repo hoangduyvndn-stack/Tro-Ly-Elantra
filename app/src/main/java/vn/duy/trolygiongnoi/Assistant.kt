@@ -112,6 +112,7 @@ class Assistant(
      * rồi nhờ E2B đoán lại câu đúng theo các việc anh hay dùng.
      */
     fun handle(utterance: String, alternatives: List<String> = emptyList()) {
+        awaitingReply = false
         // Giữ lại đoạn đang đọc dở (cho lệnh "đọc nhầm rồi")
         heardDuring = speaker.recentSpeech(10_000)
         remaining = if (speaker.state == Speaker.State.PAUSED || speaker.state == Speaker.State.PLAYING) speaker.upcoming(400) else emptyList()
@@ -137,6 +138,11 @@ class Assistant(
         app.traffic.recentMissing()?.let { _ ->
             if (isClarification(utterance, route)) route = "place_clarify"
             else if (route != "llm") app.traffic.clearMissing() // anh đã hỏi chuyện khác: thôi chờ vị trí
+        }
+        pendingDest?.let { (ask, at) ->
+            pendingDest = null
+            if (System.currentTimeMillis() - at < 60_000 && route in setOf("llm", "where", "traffic") && utterance.split(Regex("\\s+")).size <= 10 &&
+                !isQuestion(fold(utterance.lowercase()))) { pendingAsk = ask; route = "dest_answer" }
         }
         AiLog.add("Hỏi", utterance, "hiểu là: ${ROUTE_LABEL[route] ?: route}")
         if (route != "llm" || !AppConfig.bool("doan_nghe_nham")) { dispatch(route, utterance); return }
@@ -197,16 +203,29 @@ class Assistant(
             "list_apps" -> listApps()
             "open_app" -> openApp(OPEN_APP.find(q)!!.groupValues.last())
             "weather" -> { newsMode = false; webAnswer(utterance, Web.WEATHER) }
-            "traffic" -> { newsMode = false; webAnswer(utterance, Web.TRAFFIC) }
+            "traffic" -> {
+                newsMode = false
+                // Có TomTom thì chỉ một cách kiểm tra đường: theo tuyến. Chưa biết đi đâu thì hỏi lại (không đọc tin giao thông chung chung)
+                if (!app.traffic.hasKey) webAnswer(utterance, Web.TRAFFIC)
+                else if (recentDest() != null || destOf(utterance) != null) trafficRoute(utterance, Traffic.Ask.TRAFFIC)
+                else askDest(Traffic.Ask.TRAFFIC)
+            }
             "traffic_route" -> { newsMode = false; trafficRoute(utterance, Traffic.Ask.TRAFFIC) }
             "route_info" -> { newsMode = false; trafficRoute(utterance, Traffic.Ask.DISTANCE) }
             "route_best" -> { newsMode = false; trafficRoute(utterance, Traffic.Ask.BEST) }
             "place_clarify" -> { newsMode = false; clarifyPlace(utterance) }
+            "dest_answer" -> {
+                newsMode = false
+                val d = utterance.trim().trimEnd('.', '?', '!').replace(Regex("(?i)^(dạ|ờ|ừ|à|vâng|đi|tới|đến|về|ra|vào|anh|tôi|muốn|đi tới|đi đến|đi về)\\s+"), "")
+                    .replace(Regex("(?i)^(đi tới|đi đến|đi về|tới|đến|về|ra|vào)\\s+"), "").trim()
+                val ask = pendingAsk
+                trafficSay { app.traffic.checkRoute(d, null, ask) }
+            }
             "traffic_when" -> { newsMode = false; if (app.traffic.hasKey) trafficSay { app.traffic.whenJam() } else webAnswer(utterance, Web.TRAFFIC) }
             "traffic_where" -> { newsMode = false; if (app.traffic.hasKey) trafficSay { app.traffic.whereJam() } else webAnswer(utterance, Web.TRAFFIC) }
             "refresh" -> refreshNews()
             "more" -> moreNews()
-            "summarize" -> summarize(num!! - 1)
+            "summarize" -> readFromList(num!! - 1, summary = true)
             "full" -> readFull(num)
             "misread" -> reportMisread(utterance)
             "next" -> readFromList(lastArticle + 1)
@@ -222,7 +241,7 @@ class Assistant(
                     AiLog.add("Elantra", "câu hỏi về đường đi: dùng dữ liệu TomTom, không để AI tự trả lời", "")
                     if (recentDest() != null || destOf(utterance) != null)
                         trafficRoute(utterance, if (ROUTE_BEST.containsMatchIn(n)) Traffic.Ask.BEST else Traffic.Ask.TRAFFIC)
-                    else reply(AppConfig.fill("Dạ, {goi} muốn đi tới đâu để {xung} kiểm tra đường ạ?"))
+                    else askDest(if (ROUTE_BEST.containsMatchIn(n)) Traffic.Ask.BEST else if (DIST_Q.containsMatchIn(n)) Traffic.Ask.DISTANCE else Traffic.Ask.TRAFFIC)
                     return
                 }
                 askLlm(utterance, withNews = Regex("\\b(tin|bao|thoi su)\\b").containsMatchIn(nn))
@@ -233,7 +252,7 @@ class Assistant(
     /** "Khởi động lại": quên hết ngữ cảnh đang có (tin vừa đọc, chủ đề, nơi đến, câu đang hỏi lại, hội thoại AI), như vừa mở app. */
     private fun restart() {
         currentList = emptyList(); shortTitles = emptyMap(); newsMode = false; lastArticle = -1
-        shown.clear(); topicLabel = null; topicPool = emptyList(); remaining = emptyList(); heardDuring = ""
+        shown.clear(); topicLabel = null; topicPool = emptyList(); remaining = emptyList(); heardDuring = ""; pendingDest = null; awaitingReply = false
         app.traffic.reset()
         app.gemini.reset()
         app.llmFast.resetConversation(); app.llmSmart.resetConversation()
@@ -289,7 +308,7 @@ class Assistant(
         val dest = destOf(utterance) ?: recentDest()
         trafficSay {
             val d = dest ?: extractQuery(utterance).first
-            if (d.isNullOrBlank()) AppConfig.fill("Dạ, {goi} muốn đi tới đâu ạ?")
+            if (d.isNullOrBlank()) { pendingDest = ask to System.currentTimeMillis(); AppConfig.fill("Dạ, {goi} muốn đi tới đâu ạ?") }
             else app.traffic.checkRoute(d, from, ask)
         }
     }
@@ -312,6 +331,8 @@ class Assistant(
                 AppConfig.fill("Dạ, {xung} chưa kiểm tra được đường lúc này ạ.")
             }
             AiLog.add("Trả lời", text)
+            // Không tìm ra nơi đến / chưa biết đi đâu: chờ anh nói thêm
+            if (app.traffic.recentMissing() != null || text.endsWith("đi tới đâu ạ?")) awaitingReply = true
             onText(text); speaker.append(text); speaker.endStream()
         }
     }
@@ -572,22 +593,6 @@ class Assistant(
         }
     }
 
-    /** E2B hiểu câu anh nói thành thẻ chủ đề (khi luật từ khoá không tách được). */
-    private suspend fun aiQuery(utterance: String): NewsTags.Query? {
-        val prompt = "Người lái muốn nghe: \"$utterance\"\nTách thành thẻ để lọc tin. Trả về đúng 2 dòng:\n" +
-            "LOAI: <một trong: ${NewsTags.CAT_NAMES.joinToString(", ")}; không rõ thì ghi KHONG>\n" +
-            "THE: <1 đến 3 thẻ ngắn cách nhau dấu phẩy: tên riêng, hoặc ý trong: ${NewsTags.CONCEPT_NAMES.joinToString(", ")}>"
-        val out = withTimeoutOrNull(5_000) { fastAsk("hiểu chủ đề anh muốn", prompt, 50) } ?: return null
-        val loai = Regex("(?im)^\\s*LOAI:\\s*(.+)$").find(out)?.groupValues?.get(1)?.let { fold(it.lowercase()) }.orEmpty()
-        val cats = NewsTags.CATS.map { it.name }.filter { loai.contains(fold(it)) }
-        val tags = Regex("(?im)^\\s*THE:\\s*(.+)$").find(out)?.groupValues?.get(1).orEmpty()
-            .split(',').map { it.trim().trim('.', '"') }.filter { it.length >= 2 && !fold(it.lowercase()).startsWith("khong") }
-        val concepts = tags.mapNotNull { t -> NewsTags.CONCEPT_NAMES.firstOrNull { fold(it.lowercase()) == fold(t.lowercase()) } }
-        val words = tags.filter { t -> concepts.none { fold(it.lowercase()) == fold(t.lowercase()) } }.take(1)
-            .flatMap { fold(it.lowercase()).split(Regex("\\s+")) }
-        return NewsTags.Query(cats, concepts, words).takeIf { !it.isEmpty }
-    }
-
     /** Cách cuối: E2B đọc từng tiêu đề trong các tin mới nhất để tìm đúng ý anh. */
     private suspend fun aiFilter(utterance: String, list: List<Article>): List<Article> =
         list.chunked(20).flatMap { chunk ->
@@ -605,8 +610,6 @@ class Assistant(
         return if (cleaned.isBlank()) "theo chủ đề" else "về $cleaned"
     }
 
-    /** Dò tin theo chủ đề bằng từ khoá (không cần AI): từ anh nói + từ đồng nghĩa + báo chuyên về chủ đề đó. */
-    internal fun topicMatches(utterance: String, pool: List<Article>): List<Article> = topicMatchesStatic(utterance, pool)
 
     /** "Tôi chọn bài về GTA": E2B tìm bài khớp trong danh sách vừa đọc (rồi tới toàn bộ tin). */
     private fun pickArticle(utterance: String) {
@@ -623,6 +626,7 @@ class Assistant(
                 if (n != null) list[n - 1] else null
             }.getOrNull()
             if (idx == null) {
+                awaitingReply = true
                 speaker.append(AppConfig.fill("Dạ, {xung} chưa tìm ra bài {goi} muốn. {goi} nói rõ hơn, hoặc chọn theo số thứ tự giúp {xung} nha."))
                 speaker.endStream()
                 return@launch
@@ -688,7 +692,7 @@ class Assistant(
         speaker.endStream()
     }
 
-    private fun readFromList(index: Int) {
+    private fun readFromList(index: Int, summary: Boolean = false) {
         val list = currentList.ifEmpty { app.news.articles }
         if (index !in list.indices) {
             reply(if (list.isEmpty()) AppConfig.text("chua_co_tin")
@@ -696,14 +700,14 @@ class Assistant(
             return
         }
         lastArticle = index
-        speakArticle(list[index], index + 1, continueStream = false)
+        speakArticle(list[index], index + 1, continueStream = false, forceSummary = summary)
     }
 
-    private fun speakArticle(a0: Article, number: Int?, continueStream: Boolean, full: Boolean = false) {
+    private fun speakArticle(a0: Article, number: Int?, continueStream: Boolean, full: Boolean = false, forceSummary: Boolean = false) {
         newsMode = true
         val a = app.news.articles.firstOrNull { it.link == a0.link } ?: a0 // bản mới nhất (có thể đã có tóm tắt)
-        val content = Reading.textFor(a, full).ifBlank { "Bài này không lấy được nội dung." }
-        val isSummary = !full && Reading.summaryFirst() && content.length < Reading.fullText(a).length - 80
+        val content = (if (forceSummary) Reading.summary(a) else Reading.textFor(a, full)).ifBlank { "Bài này không lấy được nội dung." }
+        val isSummary = !full && (forceSummary || Reading.summaryFirst()) && content.length < Reading.fullText(a).length - 80
         val intro = if (number != null) AppConfig.text("tin_mo_bai", "i" to number, "nguon" to a.source)
             else AppConfig.fill("Dạ, theo ${a.source}.")
         val hint = if (isSummary && summaryHints++ < 2) " " + AppConfig.fill("Muốn nghe cả bài thì {goi} nói: đọc hết bài.") else ""
@@ -719,7 +723,7 @@ class Assistant(
     private fun readFull(num: Int?) {
         val list = currentList.ifEmpty { app.news.articles }
         val a = if (num != null) list.getOrNull(num - 1) else ReadTracker.current
-        if (a == null) { reply(AppConfig.fill("Dạ, {goi} muốn nghe hết bài nào ạ? {goi} nói số thứ tự giúp {xung} nha.")); return }
+        if (a == null) { askBack(AppConfig.fill("Dạ, {goi} muốn nghe hết bài nào ạ? {goi} nói số thứ tự giúp {xung} nha.")); return }
         if (num != null) lastArticle = num - 1
         speakArticle(a, num, continueStream = false, full = true)
     }
@@ -741,15 +745,6 @@ class Assistant(
     /** Đoạn đang đọc lúc anh vừa nói, và các câu chưa đọc tới. */
     private var heardDuring = ""
     private var remaining: List<String> = emptyList()
-
-    private fun summarize(index: Int) {
-        val list = currentList.ifEmpty { app.news.articles }
-        if (index !in list.indices) { reply(AppConfig.fill("Dạ không có tin số ${index + 1} ạ.")); return }
-        lastArticle = index
-        val a = list[index]
-        val prompt = "Kể lại thật tự nhiên, ngắn gọn trong khoảng 3 câu nội dung bài báo sau, như đang kể cho người lái nghe trên xe:\nTiêu đề: ${a.title}\nNội dung: ${a.body.take(3500)}"
-        askLlm(prompt, withNews = false, fresh = true, display = "Tóm tắt tin số ${index + 1}", model = fastOrButler())
-    }
 
     private fun fastOrButler() = if (fastReady) app.fast else app.butler
 
@@ -870,7 +865,7 @@ class Assistant(
                 val clean = tidy(full.toString())
                 AiLog.add("Trả lời", clean.ifBlank { "(trống)" })
                 if (clean.length > spoken) speaker.append(clean.substring(spoken))
-                if (clean.isBlank()) speaker.append(AppConfig.text("khong_nghe_ro"))
+                if (clean.isBlank()) { awaitingReply = true; speaker.append(AppConfig.text("khong_nghe_ro")) }
                 else if (display == null && AppConfig.bool("nho_dai_han")) {
                     memory.logTurn(question, clean)
                     maybeExtract()
@@ -916,6 +911,21 @@ class Assistant(
     }
     fun say(text: String) { cancel(); reply(text) }
 
+    /** Elantra đang chờ anh trả lời (hỏi lại nơi đến, chưa nghe rõ…): màn hình phát tiếng báo rồi tự nghe. */
+    @Volatile var awaitingReply = false
+
+    /** Vừa hỏi "anh muốn đi tới đâu": câu trả lời tiếp theo (trong 1 phút) là nơi đến. */
+    @Volatile private var pendingDest: Pair<Traffic.Ask, Long>? = null
+    private var pendingAsk = Traffic.Ask.TRAFFIC
+
+    private fun askDest(ask: Traffic.Ask) {
+        pendingDest = ask to System.currentTimeMillis()
+        askBack(AppConfig.fill("Dạ, {goi} muốn đi tới đâu để {xung} kiểm tra đường ạ?"))
+    }
+
+    /** Hỏi lại anh một câu cần trả lời. */
+    private fun askBack(text: String) { reply(text); awaitingReply = true }
+
     private fun reply(text: String, log: Boolean = true) {
         if (log) AiLog.add("Trả lời", text)
         onText(text)
@@ -927,7 +937,7 @@ class Assistant(
         private val ROUTE_LABEL = mapOf(
             "llm" to "trò chuyện / câu hỏi chung", "headlines" to "đọc tin mới", "more" to "tìm tin khác", "topic" to "tin theo chủ đề",
             "refresh" to "cập nhật lại tin", "number" to "đọc bài theo số", "next" to "đọc bài tiếp", "pick" to "chọn bài theo mô tả",
-            "route_best" to "hỏi tuyến đường hợp lý nhất", "place_clarify" to "nói thêm vị trí nơi đến",
+            "route_best" to "hỏi tuyến đường hợp lý nhất", "place_clarify" to "nói thêm vị trí nơi đến", "dest_answer" to "trả lời nơi muốn đến",
             "summarize" to "tóm tắt bài", "full" to "đọc toàn bộ bài", "misread" to "báo đọc nhầm", "stop" to "dừng đọc", "restart" to "khởi động lại", "weather" to "thời tiết", "traffic" to "giao thông (tin trên mạng)",
             "traffic_route" to "kiểm tra kẹt xe theo tuyến", "traffic_when" to "hỏi đoạn kẹt gần nhất", "traffic_where" to "hỏi đoạn nào đang kẹt", "route_info" to "hỏi quãng đường, thời gian đi",
             "where" to "hỏi vị trí", "speed" to "hỏi tốc độ", "navigate" to "chỉ đường", "open_app" to "mở ứng dụng", "list_apps" to "danh sách ứng dụng",
@@ -1158,26 +1168,6 @@ class Assistant(
                 listOf("cpu", "gpu", "chip", "intel", "amd", "nvidia", "rtx", "radeon", "ryzen", "laptop", "pc", "may tinh", "dien thoai", "iphone", "samsung", "apple", "android", "windows", "ai", "ram", "ssd", "man hinh", "cong nghe"),
                 listOf("genk")),
         )
-        private val TOPIC_STOP = setOf("doc", "cac", "nhung", "tin", "tuc", "moi", "nhat", "ve", "chu", "de", "bai", "bao", "cho", "anh", "em",
-            "nghe", "hay", "di", "nhe", "nha", "lien", "quan", "doi", "sang", "chuyen", "toi", "minh", "muon", "xem", "gan", "day", "hom", "nay", "mot", "so", "vai")
-
-        fun topicMatchesStatic(utterance: String, pool: List<Article>): List<Article> {
-            val n = fold(utterance.lowercase())
-            val words = mutableSetOf<String>()
-            val sources = mutableSetOf<String>()
-            for ((re, syn, src) in TOPICS) if (re.containsMatchIn(n)) { words += syn; sources += src }
-            // các từ còn lại sau "về"/"chủ đề" (vd. "tin về GTA 6")
-            val tail = Regex("(?:ve|chu de|lien quan)\\s+(.+)$").find(n)?.groupValues?.get(1).orEmpty()
-            tail.split(' ').filter { it.length >= 2 && it !in TOPIC_STOP }.forEach { words += it }
-            if (words.isEmpty() && sources.isEmpty()) return emptyList()
-            fun hasWord(text: String, w: String) = Regex("(^|[^a-z0-9])" + Regex.escape(w) + "($|[^a-z0-9])").containsMatchIn(text)
-            return pool.map { a ->
-                val t = fold(a.title.lowercase())
-                val score = words.count { hasWord(t, it) } * 2 + (if (sources.any { fold(a.link.lowercase()).contains(it) }) 1 else 0)
-                a to score
-            }.filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }
-        }
-
         /** Lời chào phải đúng buổi và không lạc sang chuyện ăn uống. */
         internal fun greetingOk(text: String, buoi: String): Boolean {
             val t = text.lowercase()

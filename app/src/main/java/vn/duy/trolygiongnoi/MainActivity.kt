@@ -51,6 +51,8 @@ class MainActivity : Activity(), Speaker.Listener {
     private var userLine = ""
     private lateinit var updater: Updater
     private var cancelledByUser = false
+    /** Lượt báo "anh trả lời giúp em" (1..3), 0 = không chờ. */
+    private var replyRound = 0
     private var isResumedNow = false
     private var uiVersion = -1
 
@@ -100,6 +102,8 @@ class MainActivity : Activity(), Speaker.Listener {
 
     /** "Stop Elantra" / "Elantra tắt": huỷ phiên gọi (kể cả khi gọi nhầm). */
     private fun stopSession() {
+        replyRound = 0
+        assistant.awaitingReply = false
         cancelledByUser = true
         if (listening) { recognizer?.cancel(); setListening(false) }
         assistant.cancel()
@@ -446,6 +450,17 @@ class MainActivity : Activity(), Speaker.Listener {
         txtHint.text = AppConfig.text("ui_dang_nghe")
     }
 
+    /** Tiếng "bíp bíp" rõ, dễ nghe khi lái xe, rồi mới mở micro (để bộ nghe không nghe nhầm tiếng báo). */
+    private fun chimeThenListen() {
+        runCatching {
+            val tg = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 90)
+            tg.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 350)
+            btnMic.postDelayed({ runCatching { tg.release() } }, 600)
+        }
+        txtHint.text = AppConfig.fill("{goi} trả lời giúp {xung} nha…")
+        btnMic.postDelayed({ if (!listening && app.speaker.state == Speaker.State.IDLE) startListening() }, 750)
+    }
+
     private fun stopListening() {
         recognizer?.stopListening()
         setListening(false)
@@ -471,6 +486,11 @@ class MainActivity : Activity(), Speaker.Listener {
         override fun onError(error: Int) {
             setListening(false)
             btnMic.scaleX = 1f; btnMic.scaleY = 1f
+            // Đang chờ anh trả lời mà chưa nghe gì: báo lại, tối đa 3 lần
+            if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) && replyRound in 1..2 && isResumedNow) {
+                replyRound++; chimeThenListen(); return
+            }
+            replyRound = 0
             txtHint.text = when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> AppConfig.text("khong_nghe_ro")
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
@@ -486,6 +506,7 @@ class MainActivity : Activity(), Speaker.Listener {
             }
         }
         override fun onResults(results: Bundle?) {
+            replyRound = 0
             setListening(false)
             btnMic.scaleX = 1f; btnMic.scaleY = 1f
             val all = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
@@ -558,8 +579,14 @@ class MainActivity : Activity(), Speaker.Listener {
             Speaker.State.IDLE -> {
                 app.wake.speakingGuard = false
                 btnPause.text = AppConfig.text("ui_tam_dung")
+                // Elantra vừa hỏi lại anh: phát tiếng báo rồi tự nghe câu trả lời
+                if (assistant.awaitingReply && AppConfig.bool("bao_can_tra_loi") && !cancelledByUser && !listening && isResumedNow) {
+                    assistant.awaitingReply = false
+                    replyRound = 1
+                    chimeThenListen()
+                }
                 // Chế độ rảnh tay: đọc xong thì tự nghe tiếp (không áp dụng khi bấm Huỷ)
-                if (AppConfig.bool("ranh_tay") && !cancelledByUser && !listening && isResumedNow) {
+                else if (AppConfig.bool("ranh_tay") && !cancelledByUser && !listening && isResumedNow) {
                     btnMic.postDelayed({ if (app.speaker.state == Speaker.State.IDLE && !listening) startListening() }, 600)
                 }
                 cancelledByUser = false

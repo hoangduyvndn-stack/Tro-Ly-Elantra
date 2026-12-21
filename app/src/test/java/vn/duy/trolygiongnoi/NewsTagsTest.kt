@@ -119,6 +119,7 @@ class NewsTagsTest {
         assertEquals(null, Assistant.originOf("từ đại đi đến 92 lê duẩn thì tốn bao nhiêu thời gian"))
         assertEquals("92 lê duẩn", Assistant.destOf("từ đại đi đến 92 lê duẩn thì tốn bao nhiêu thời gian"))
         assertEquals("llm", Assistant.routeName("hãy gợi ý tôi một món ăn ngon tối nay"))
+        assertEquals("summarize", Assistant.routeName("tóm tắt tin số 2"))
     }
 
     @Test fun newTopicsDoNotBecomeCars() {

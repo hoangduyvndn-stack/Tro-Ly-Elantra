@@ -125,7 +125,7 @@ class GeminiClient {
 
     private fun fail(why: String): Nothing {
         lastError = why
-        skipUntil = System.currentTimeMillis() + AppConfig.int("gemini_tam_bo_phut", 5).coerceIn(0, 60) * 60_000L
+        skipUntil = System.currentTimeMillis() + AppConfig.int("gemini_tam_bo_phut", 1).coerceIn(0, 60) * 60_000L
         Log.w("Gemini", why)
         throw Failed(why)
     }

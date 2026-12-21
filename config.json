@@ -1,8 +1,8 @@
 {
-  "versionCode": 30,
-  "versionName": "0.23.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.23.0.apk",
-  "notes": "Lệnh \"khởi động lại\" xoá ngữ cảnh. \"Đọc cho tôi một số tin tức\" đọc tin mới. Hỏi \"tốn bao nhiêu thời gian\" đi đến đâu thì dùng TomTom. Kiểm tra nghe nhầm chỉ dùng Gemini (nhanh), chờ đúng thời gian trong Cấu hình. Câu hỏi về ăn uống được trả lời bình thường.",
+  "versionCode": 31,
+  "versionName": "0.24.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.24.0.apk",
+  "notes": "Gemini lỗi chỉ nghỉ 1 phút. Elantra hỏi lại thì kêu bíp bíp rồi tự nghe (tối đa 3 lần). Hỏi \"anh muốn đi tới đâu\" thì câu trả lời được hiểu là nơi đến. Gộp lệnh trùng: tóm tắt chung một cách, kiểm tra giao thông chỉ theo tuyến TomTom.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",

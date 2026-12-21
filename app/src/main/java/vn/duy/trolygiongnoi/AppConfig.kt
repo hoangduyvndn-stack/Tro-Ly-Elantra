@@ -53,7 +53,7 @@ object AppConfig {
             help = "Lấy miễn phí ở aistudio.google.com. Khoá chỉ lưu trong máy."),
         Field("gemini_mo_hinh", G_ADV, "Tên mô hình Gemini", GeminiClient.DEFAULT_MODEL),
         Field("gemini_cho_ms", G_ADV, "Chờ Gemini tối đa (mili giây) rồi chuyển sang Gemma", "2500", Type.NUMBER),
-        Field("gemini_tam_bo_phut", G_ADV, "Gemini lỗi thì tạm bỏ qua (phút)", "5", Type.NUMBER),
+        Field("gemini_tam_bo_phut", G_ADV, "Gemini lỗi thì tạm bỏ qua (phút)", "1", Type.NUMBER),
         Field("mo_hinh", G_AI, "Mô hình trên máy", "hybrid", Type.CHOICE,
             "E2B luôn lo tin tức (lọc, gắn chủ đề, tóm tắt). E4B trả lời thay khi không có Gemini.",
             options = listOf(
@@ -87,6 +87,8 @@ object AppConfig {
         Field("do_nghiem_giong", G_VOICE, "Độ nghiêm khi nhận giọng (1–10)", "5", Type.NUMBER,
             "Cao = người khác khó gọi nhầm, nhưng đôi khi phải gọi lại"),
         Field("doan_nghe_nham", G_VOICE, "AI đoán lại khi nghe nhầm (nói nhanh, sai chính tả)", "true", Type.BOOL),
+        Field("bao_can_tra_loi", G_VOICE, "Khi {ten} hỏi lại: phát tiếng báo rồi tự nghe", "true", Type.BOOL,
+            "Kêu “bíp bíp” lặp lại (tối đa 3 lần) cho tới khi {goi} trả lời"),
         Field("ranh_tay", G_VOICE, "Rảnh tay: trả lời xong tự nghe tiếp", "false", Type.BOOL),
 
         // ---- Trên xe ----
