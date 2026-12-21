@@ -1,8 +1,8 @@
 {
-  "versionCode": 29,
-  "versionName": "0.22.2",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.22.2.apk",
-  "notes": "Câu hỏi mới không còn bị ghép vào nơi đến cũ. Tin theo chủ đề không còn lẫn sang tin xe (GTA là game, RAM là công nghệ, Avenger là phim), không có tin thì nói thẳng. Nói \"stop\"/\"dừng lại\" thì Elantra thôi nói và nghe anh.",
+  "versionCode": 30,
+  "versionName": "0.23.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.23.0.apk",
+  "notes": "Lệnh \"khởi động lại\" xoá ngữ cảnh. \"Đọc cho tôi một số tin tức\" đọc tin mới. Hỏi \"tốn bao nhiêu thời gian\" đi đến đâu thì dùng TomTom. Kiểm tra nghe nhầm chỉ dùng Gemini (nhanh), chờ đúng thời gian trong Cấu hình. Câu hỏi về ăn uống được trả lời bình thường.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",

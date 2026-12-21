@@ -144,9 +144,9 @@ class Assistant(
         alternatives.asSequence().drop(1).map { it.trim() }.filter { it.isNotBlank() && it != utterance }
             .map { it to routeName(it, newsMode, webOn) }.firstOrNull { it.second != "llm" }
             ?.let { (alt, r) -> AiLog.add("Bộ nghe", "chọn cách nghe khác khớp lệnh", "\"$utterance\" → \"$alt\""); onHeard?.invoke(alt); dispatch(r, alt); return }
-        // 2) Kiểm tra chính tả / nghe nhầm trước khi làm (Gemini, không có thì Gemma E4B; chỉ câu ngắn để không chậm)
-        val brainOk = app.gemini.usable || app.butler.state.value is LlmManager.State.Ready
-        if (!brainOk || utterance.trim().split(Regex("\\s+")).size > 16) { dispatch(route, utterance); return }
+        // 2) Kiểm tra chính tả / nghe nhầm trước khi làm: chỉ bằng Gemini (nhanh, khoảng 1 giây).
+        //    Không có Gemini thì bỏ qua bước này (E4B mất 5–7 giây, quá chậm khi đang lái).
+        if (!app.gemini.usable || utterance.trim().split(Regex("\\s+")).size > 16) { dispatch(route, utterance); return }
         onText("…")
         job = scope.launch {
             val fixed = guessMisheard(utterance, alternatives)
@@ -169,7 +169,12 @@ class Assistant(
             append("Nếu câu có từ bị nghe nhầm, viết lại câu đúng nhất mà người nói muốn nói, giữ nguyên ý, không thêm ý mới. ")
             append("Nếu câu đã rõ nghĩa và đúng thì trả GIU. Trả về đúng một dòng: SUA: <câu đã sửa> hoặc GIU")
         }
-        val out = brainAsk("kiểm tra câu nghe nhầm", CHECK_SYSTEM, prompt, maxTokens = 60, geminiMs = 2000, localMs = 6000) ?: return null
+        val t0 = System.currentTimeMillis()
+        val wait = AppConfig.int("gemini_cho_ms", 2500).toLong().coerceIn(1000, 15000)
+        val out = try { app.gemini.oneShot(CHECK_SYSTEM, prompt, 60, wait) } catch (e: GeminiClient.Failed) {
+            AiLog.add("Gemini", "kiểm tra câu nghe nhầm: bỏ qua", e.message.orEmpty()); return null
+        }
+        AiLog.add("Gemini", "kiểm tra câu nghe nhầm", "${secs(t0)}: ${out.replace('\n', ' ').take(100)}")
         cleanFix(out, utterance)
     }.getOrNull()
 
@@ -180,6 +185,7 @@ class Assistant(
         val num = articleNumber(q)
         when (route) {
             "stop" -> newsMode = false // đã dừng đọc ở cancel()
+            "restart" -> restart()
             "remember" -> rememberFact(REMEMBER.find(q)!!.groupValues.last())
             "forget" -> forgetFact(FORGET.find(n)!!.groupValues[1])
             "instruction" -> rememberInstruction(utterance)
@@ -222,6 +228,18 @@ class Assistant(
                 askLlm(utterance, withNews = Regex("\\b(tin|bao|thoi su)\\b").containsMatchIn(nn))
             }
         }
+    }
+
+    /** "Khởi động lại": quên hết ngữ cảnh đang có (tin vừa đọc, chủ đề, nơi đến, câu đang hỏi lại, hội thoại AI), như vừa mở app. */
+    private fun restart() {
+        currentList = emptyList(); shortTitles = emptyMap(); newsMode = false; lastArticle = -1
+        shown.clear(); topicLabel = null; topicPool = emptyList(); remaining = emptyList(); heardDuring = ""
+        app.traffic.reset()
+        app.gemini.reset()
+        app.llmFast.resetConversation(); app.llmSmart.resetConversation()
+        AiStatus.ok(app)
+        AiLog.add("Elantra", "khởi động lại: xoá ngữ cảnh hội thoại", "")
+        reply(AppConfig.fill("Dạ, đã khởi động lại."))
     }
 
     fun cancel() {
@@ -521,7 +539,8 @@ class Assistant(
         speaker.begin(streaming = true)
         onText("Đang lọc tin trong ${all.size} tin…")
         job = scope.launch {
-            if (q.isEmpty && fastReady) q = runCatching { aiQuery(utterance) }.getOrNull() ?: q
+            // Câu chung chung ("đọc cho tôi một số tin tức mới nhất") không có chủ đề nào: đọc tin mới
+            if (q.isEmpty) { AiLog.add("Lọc tin", "không có chủ đề cụ thể, đọc tin mới", ""); speaker.endStream(); readHeadlines(); return@launch }
             val m = NewsTags.match(q, all)
             var matched = m.list
             var byAi = false
@@ -909,7 +928,7 @@ class Assistant(
             "llm" to "trò chuyện / câu hỏi chung", "headlines" to "đọc tin mới", "more" to "tìm tin khác", "topic" to "tin theo chủ đề",
             "refresh" to "cập nhật lại tin", "number" to "đọc bài theo số", "next" to "đọc bài tiếp", "pick" to "chọn bài theo mô tả",
             "route_best" to "hỏi tuyến đường hợp lý nhất", "place_clarify" to "nói thêm vị trí nơi đến",
-            "summarize" to "tóm tắt bài", "full" to "đọc toàn bộ bài", "misread" to "báo đọc nhầm", "stop" to "dừng đọc", "weather" to "thời tiết", "traffic" to "giao thông (tin trên mạng)",
+            "summarize" to "tóm tắt bài", "full" to "đọc toàn bộ bài", "misread" to "báo đọc nhầm", "stop" to "dừng đọc", "restart" to "khởi động lại", "weather" to "thời tiết", "traffic" to "giao thông (tin trên mạng)",
             "traffic_route" to "kiểm tra kẹt xe theo tuyến", "traffic_when" to "hỏi đoạn kẹt gần nhất", "traffic_where" to "hỏi đoạn nào đang kẹt", "route_info" to "hỏi quãng đường, thời gian đi",
             "where" to "hỏi vị trí", "speed" to "hỏi tốc độ", "navigate" to "chỉ đường", "open_app" to "mở ứng dụng", "list_apps" to "danh sách ứng dụng",
             "remember" to "ghi nhớ", "forget" to "quên ghi nhớ", "instruction" to "lời dặn", "recall" to "nhắc lại ghi nhớ", "music" to "nhạc", "live" to "tra cứu mạng",
@@ -960,6 +979,7 @@ class Assistant(
         private val NOT_NEWS = Regex("\\bbao (nhieu|gio|lau|xa|ve|hiem|duong|tri|dam|cao|nang|tuoi)\\b|\\bthong tin\\b|\\btin (nhan|tuong|cay|hoc)\\b|\\bniem tin\\b|\\bbai (hat|tap|do|giang)\\b|\\bbao (cao|thuc)\\b")
         internal fun newsNeutral(n: String) = n.replace(NOT_NEWS, " _ ").replace(Regex("\\s+"), " ").trim()
 
+        private val RESTART = Regex("^((hay|em|elantra|oi|a)\\s+)*(khoi dong lai|reset|lam moi lai|bat dau lai tu dau)( lai)?( (app|ung dung|tu dau|di|nha|nhe|giup anh|cho anh))*$")
         private val MISREAD = Regex("^((em|elantra|oi|a|ay)\\s+)*(doc|noi) (nham|sai|lon|thua)( roi| doan (nay|do)| cho (nay|do)| (cai|cau) (nay|do)| (em|a|kia))*$|^nham roi|(doan|cau|cho) (nay|do|vua roi) (doc|noi) (nham|sai|thua)")
         private val FULL = Regex("(doc|nghe|ke) (het|toan bo|day du|nguyen|tron|tron ven|het ca) (ca )?(bai|noi dung)|(doc|nghe) (ca|het ca) bai|doc (chi tiet|ky) (bai|hon|tin)|doc (het|toan bo)$")
         private val REFRESH = Regex("(cap nhat|lam moi|tai lai|lay lai|tai them|lay them|load lai)( lai)?( giup anh| cho anh)?( cac| nhung)? (tin|bao)")
@@ -1001,14 +1021,14 @@ class Assistant(
         private val TRAFFIC_WHERE = Regex("(doan|khuc|cho|noi) (duong )?nao( la| thi| dang| bi| hay)* (ket|tac|un|dong)|(ket|tac|un tac)( xe)? (o|tai|nam o) (dau|cho nao|doan nao|duong nao)|(duong|cho) nao (dang |bi )?(ket|tac)")
         private val TRAFFIC_CHECK = Regex("kiem tra (tinh trang |tinh hinh )?(doan |con )?(duong|tuyen|giao thong|chuyen di|ket xe)|(duong|tuyen|chuyen) (di )?(den|toi|ve|ra|vao) .*(ket|tac|dong|thong thoang|the nao|ra sao)")
 
-        internal val DIST_Q = Regex("\\b(cach (day )?bao xa|cach bao nhieu|bao xa|bao lau|mat bao (lau|nhieu)|mat may|het bao (lau|nhieu)|may (km|ki lo met|kilomet|cay so|phut|tieng)|bao nhieu (km|ki lo met|kilomet|cay so|phut|tieng)|xa khong|con xa|cach day)\\b")
+        internal val DIST_Q = Regex("\\b((ton|mat|het|di) (bao nhieu|bao lau|may) ?(thoi gian|phut|tieng|gio)?|bao nhieu thoi gian|cach (day )?bao xa|cach bao nhieu|bao xa|bao lau|mat bao (lau|nhieu)|mat may|het bao (lau|nhieu)|may (km|ki lo met|kilomet|cay so|phut|tieng)|bao nhieu (km|ki lo met|kilomet|cay so|phut|tieng)|xa khong|con xa|cach day)\\b")
 
         /** Điểm đi khi anh nói "từ A đến B" (null = tính từ chỗ anh đang đứng). */
         internal fun originOf(utterance: String): String? {
             val m = Regex("(?i)(?<!\\p{L})từ\\s+(.+?)\\s+(?:đi\\s+)?(?:đến|tới|ra|vào|về)\\s+").find(utterance) ?: return null
             val o = m.groupValues[1].trim().removePrefix("chỗ ").trim()
             val f = fold(o.lowercase())
-            if (o.length < 2 || Regex("^(day|cho nay|nha|vi tri (hien tai|cua anh)|cho anh|noi anh|anh|em|bay gio|gio)$").matches(f)) return null
+            if (o.length < 2 || Regex("^(day|dai|đay|day nay|cho nay|nha|vi tri (hien tai|cua anh)|cho anh|noi anh|anh|em|bay gio|gio)$").matches(f)) return null
             return o
         }
 
@@ -1042,6 +1062,7 @@ class Assistant(
             val forget = FORGET.find(n)
             return when {
                 isStop(utterance) -> "stop"
+                RESTART.containsMatchIn(n) -> "restart"
                 MISREAD.containsMatchIn(n) && !isQuestion(n) -> "misread"
                 remember != null && remember.groupValues.last().length > 4 -> "remember"
                 forget != null && forget.groupValues[1].length > 2 && !isQuestion(n) -> "forget"
@@ -1124,16 +1145,16 @@ class Assistant(
 
         /** Bỏ dấu tiếng Việt để so khớp lệnh dễ hơn. */
         private val TOPICS = listOf(
-            Triple(Regex("xe hoi|o to|oto|\\bxe\\b|vinfast|toyota|hyundai"),
+            Triple(Regex("\\b(xe hoi|o to|oto|xe|vinfast|toyota|hyundai)\\b"),
                 listOf("xe", "o to", "oto", "vinfast", "toyota", "hyundai", "kia", "mazda", "ford", "honda", "mitsubishi", "mercedes", "bmw", "audi", "porsche", "tesla", "byd", "suv", "sedan", "ban tai", "dong co", "mo to", "lexus", "nissan", "suzuki", "peugeot"),
                 listOf("autopro")),
-            Triple(Regex("game|tro choi|choi game"),
+            Triple(Regex("\\b(game|tro choi|choi game)\\b"),
                 listOf("game", "gta", "steam", "playstation", "ps5", "xbox", "nintendo", "switch", "esports", "dlc", "mod", "fps", "rpg", "minecraft", "valorant", "lien minh"),
                 listOf("vietgame")),
-            Triple(Regex("phim|dien anh|rap chieu|chieu rap|movie"),
+            Triple(Regex("\\b(phim|dien anh|rap chieu|chieu rap|movie)\\b"),
                 listOf("phim", "dien anh", "rap", "trailer", "marvel", "dc", "avengers", "oscar", "dao dien", "dien vien", "phong ve", "khoi chieu"),
                 listOf("moveek")),
-            Triple(Regex("cong nghe|phan cung|may tinh|\\bpc\\b|dien thoai|laptop|chip|cpu|gpu|card do hoa"),
+            Triple(Regex("\\b(cong nghe|phan cung|may tinh|pc|dien thoai|laptop|chip|cpu|gpu|card do hoa)\\b"),
                 listOf("cpu", "gpu", "chip", "intel", "amd", "nvidia", "rtx", "radeon", "ryzen", "laptop", "pc", "may tinh", "dien thoai", "iphone", "samsung", "apple", "android", "windows", "ai", "ram", "ssd", "man hinh", "cong nghe"),
                 listOf("genk")),
         )

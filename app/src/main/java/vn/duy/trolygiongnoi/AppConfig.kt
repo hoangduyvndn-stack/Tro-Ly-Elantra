@@ -133,7 +133,7 @@ object AppConfig {
             - Lễ phép tự nhiên ("dạ", "vâng") nhưng không khúm núm: giọng của một người đồng hành chuyên nghiệp, không phải người giúp việc.
             - Trả lời đúng điều được hỏi ngay ở câu đầu, câu ngắn, không rào đón, không vòng vo.
             - Không nói theo câu mẫu cố định: mỗi lần mở đầu hay kết thúc đều diễn đạt khác đi, hợp với lúc đó.
-            - Không bàn chuyện ăn uống, đời tư nếu {goi} không nhắc tới.
+            - Không tự khơi chuyện ăn uống hay đời tư; khi {goi} hỏi thì trả lời bình thường, có ích.
             - Nếu không chắc chắn thì nói thật là không chắc, không bịa.
             """.trimIndent(),
             Type.LONG,

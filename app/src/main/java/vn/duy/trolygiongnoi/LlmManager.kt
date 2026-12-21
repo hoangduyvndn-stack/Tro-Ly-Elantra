@@ -138,6 +138,9 @@ class LlmManager(private val context: Context, val spec: ModelSpec) {
         return conv.sendMessageStream(prompt).map { textOf(it) }.flowOn(Dispatchers.IO)
     }
 
+    /** Lần hỏi sau bắt đầu hội thoại mới (lệnh "khởi động lại"). */
+    fun resetConversation() { configVersion = -1 }
+
     fun cancel() {
         runCatching { conversation?.cancelProcess() }
         runCatching { sideConversation?.cancelProcess() }

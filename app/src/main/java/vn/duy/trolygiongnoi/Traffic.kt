@@ -61,6 +61,8 @@ class Traffic(private val app: App) {
     @Volatile var missing: Triple<String, Ask, Long>? = null; private set
     fun recentMissing(): Pair<String, Ask>? = missing?.takeIf { System.currentTimeMillis() - it.third < 60_000 }?.let { it.first to it.second }
     fun clearMissing() { missing = null }
+    /** "Khởi động lại": quên tuyến vừa hỏi, nơi đang hỏi lại, thôi tự kiểm tra định kỳ. */
+    fun reset() { missing = null; lastTrip = null; placeNote = null; stopMonitor(); destCache.clear() }
     /** Ghi chú khi nơi đến chỉ tìm được gần đúng (theo khu vực), đọc kèm câu trả lời. */
     @Volatile private var placeNote: String? = null
 

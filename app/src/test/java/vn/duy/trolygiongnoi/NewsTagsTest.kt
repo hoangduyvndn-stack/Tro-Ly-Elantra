@@ -110,6 +110,17 @@ class NewsTagsTest {
         assertEquals("headlines", Assistant.routeName("hãy đọc tin tức"))
     }
 
+    @Test fun drivingSessionFixes() {
+        assertEquals("headlines", Assistant.routeName("đọc cho tôi một số tin tức mới nhất"))
+        assertEquals("headlines", Assistant.routeName("đọc cho tôi một số tin tức"))
+        assertEquals("restart", Assistant.routeName("khởi động lại"))
+        assertEquals("restart", Assistant.routeName("Elantra khởi động lại đi"))
+        assertEquals("route_info", Assistant.routeName("từ đại đi đến 92 lê duẩn thì tốn bao nhiêu thời gian"))
+        assertEquals(null, Assistant.originOf("từ đại đi đến 92 lê duẩn thì tốn bao nhiêu thời gian"))
+        assertEquals("92 lê duẩn", Assistant.destOf("từ đại đi đến 92 lê duẩn thì tốn bao nhiêu thời gian"))
+        assertEquals("llm", Assistant.routeName("hãy gợi ý tôi một món ăn ngon tối nay"))
+    }
+
     @Test fun newTopicsDoNotBecomeCars() {
         val a = NewsTags.parseQuery("tìm cho tôi tin tức về avenger đêm nay")
         assertTrue(a.cats.isEmpty())
