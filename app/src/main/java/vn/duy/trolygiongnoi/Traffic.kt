@@ -258,19 +258,53 @@ class Traffic(private val app: App) {
     }
 
     /** Tìm toạ độ nơi đến bằng TomTom Search, ưu tiên gần vị trí hiện tại, trong Việt Nam. */
+    /**
+     * Tìm nơi đến. TomTom tìm mờ và ưu tiên chỗ gần, nên hay trả về chỗ gần mà sai tên ("ori garden" → "English Garden").
+     * Vì vậy lấy 10 kết quả và chỉ nhận kết quả có ĐỦ các chữ chính trong tên (bỏ chữ chung như "chung cư", "khu").
+     * TomTom không có thì hỏi bản đồ của điện thoại (Geocoder). Vẫn không có thì hỏi lại anh, không đoán bừa.
+     */
     private fun findPlace(dest: String, loc: Location?): DoubleArray {
         destCache[dest.lowercase()]?.let { return it }
         if (!countCall()) throw ApiError(AppConfig.fill("Dạ, tháng này đã dùng hết số lần kiểm tra kẹt xe {goi} đặt trong Cấu hình ạ."))
-        val (code, body) = get("https://api.tomtom.com/search/2/search/${enc(dest)}.json?key=$key&limit=1&countrySet=VN" +
+        val (code, body) = get("https://api.tomtom.com/search/2/search/${enc(dest)}.json?key=$key&limit=10&typeahead=false&countrySet=VN" +
             "&language=vi-VN" + (loc?.let { "&lat=${it.latitude}&lon=${it.longitude}" } ?: ""))
         if (code !in 200..299) throw httpError(code, body, dest)
-        val pos = JSONObject(body).optJSONArray("results")?.optJSONObject(0)?.optJSONObject("position")
-            ?: throw ApiError(AppConfig.fill("Dạ, {xung} không tìm thấy nơi tên $dest, {goi} nói rõ hơn giúp {xung} nha."))
-        val r0 = JSONObject(body).optJSONArray("results")?.optJSONObject(0)
-        val label = r0?.optJSONObject("poi")?.optString("name").orEmpty().ifBlank { r0?.optJSONObject("address")?.optString("freeformAddress").orEmpty() }
-        AiLog.add("TomTom", "tìm “$dest”", "→ $label")
-        return doubleArrayOf(pos.getDouble("lat"), pos.getDouble("lon")).also { destCache[dest.lowercase()] = it }
+        val arr = JSONObject(body).optJSONArray("results") ?: JSONArray()
+        val cands = (0 until arr.length()).mapNotNull { i ->
+            val r = arr.optJSONObject(i) ?: return@mapNotNull null
+            val pos = r.optJSONObject("position") ?: return@mapNotNull null
+            val name = r.optJSONObject("poi")?.optString("name").orEmpty()
+            val addr = r.optJSONObject("address")?.optString("freeformAddress").orEmpty()
+            Triple(name.ifBlank { addr }, "$name $addr", doubleArrayOf(pos.getDouble("lat"), pos.getDouble("lon")))
+        }
+        val here = loc?.let { doubleArrayOf(it.latitude, it.longitude) }
+        fun km(p: DoubleArray) = here?.let { "%.1f km".format(haversine(it, p) / 1000) } ?: "?"
+        val good = cands.firstOrNull { nameMatches(dest, it.second) }
+        val tried = cands.take(3).joinToString(", ") { "${it.first} (${km(it.third)})" }.ifBlank { "không có kết quả" }
+        if (good != null) {
+            AiLog.add("TomTom", "tìm “$dest”", "→ ${good.first}, cách ${km(good.third)}" + if (good !== cands.first()) "; bỏ kết quả gần mà sai tên: ${cands.first().first}" else "")
+            return good.third.also { destCache[dest.lowercase()] = it }
+        }
+        // TomTom không có đúng tên: thử bản đồ của điện thoại
+        val geo = geocode(dest, here)
+        if (geo != null) {
+            AiLog.add("Bản đồ máy", "tìm “$dest”", "→ ${geo.first}, cách ${km(geo.second)}; TomTom chỉ có: $tried")
+            return geo.second.also { destCache[dest.lowercase()] = it }
+        }
+        AiLog.add("TomTom", "không tìm thấy đúng tên “$dest”", "chỉ có: $tried")
+        throw ApiError(AppConfig.fill("Dạ, {xung} chưa tìm thấy chỗ nào đúng tên $dest. {goi} nói thêm tên đường hoặc quận giúp {xung} nha."))
     }
+
+    /** Hỏi Geocoder của điện thoại (dữ liệu bản đồ Google trên máy, không tốn lượt TomTom). */
+    private fun geocode(dest: String, here: DoubleArray?): Pair<String, DoubleArray>? = runCatching {
+        @Suppress("DEPRECATION")
+        val list = android.location.Geocoder(app, java.util.Locale.forLanguageTag("vi-VN")).getFromLocationName(dest, 5).orEmpty()
+        list.map { a ->
+            val label = listOfNotNull(a.featureName, a.getAddressLine(0)).joinToString(", ")
+            label to doubleArrayOf(a.latitude, a.longitude)
+        }.filter { (label, p) -> nameMatches(dest, label) && (here == null || haversine(here, p) < 300_000) }
+            .minByOrNull { (_, p) -> here?.let { haversine(it, p) } ?: 0.0 }
+    }.getOrNull()
 
     private suspend fun fetch(loc: Location, dest: String): Trip = withContext(Dispatchers.IO) {
         if (key.isBlank()) throw ApiError(AppConfig.fill("Dạ, {goi} chưa nhập khoá TomTom trong Cấu hình, mục Tra cứu mạng ạ."))
@@ -348,6 +382,21 @@ class Traffic(private val app: App) {
                 out += doubleArrayOf(lat / 1e5, lng / 1e5)
             }
             return out
+        }
+
+        /** Chữ chung không dùng để so tên nơi đến. */
+        private val GENERIC = setOf("chung", "cu", "can", "ho", "toa", "nha", "khu", "do", "thi", "du", "an", "cong", "ty", "quan", "huyen",
+            "phuong", "xa", "thanh", "pho", "tinh", "duong", "so", "cua", "hang", "sieu", "thi", "trung", "tam", "khach", "san", "benh", "vien",
+            "truong", "cho", "cho", "the", "va", "o", "tai", "toi", "den", "di", "ve", "ra", "vao", "cai", "noi", "dia", "chi")
+
+        /** Tên kết quả có đủ các chữ chính của nơi anh nói không ("chung cư ori garden" cần "ori" và "garden"). */
+        fun nameMatches(query: String, candidate: String): Boolean {
+            fun toks(x: String) = Assistant.fold(x.lowercase()).split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
+            val c = toks(candidate).toSet()
+            val all = toks(query)
+            val key = all.filter { it !in GENERIC }.ifEmpty { all }
+            if (key.isEmpty()) return false
+            return key.all { it in c }
         }
 
         fun haversine(a: DoubleArray, b: DoubleArray): Double {

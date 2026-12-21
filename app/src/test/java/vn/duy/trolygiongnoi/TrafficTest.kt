@@ -13,6 +13,20 @@ import vn.duy.trolygiongnoi.TrafficRules.Level
 import vn.duy.trolygiongnoi.TrafficRules.Speed
 
 class TrafficRulesTest {
+    @Test fun shortTripSmallDelayIsNotJam() {
+        // 0,3 km, thường 0,6 phút, nay 1,6 phút: chậm 67% nhưng chỉ 1 phút, không đoạn kẹt → không phải kẹt
+        val v = TrafficRules.judge(300.0, 96.0, 36.0, emptyList())
+        assertEquals(Level.CLEAR, v.level)
+        assertTrue(!v.suggestDetour)
+    }
+
+    @Test fun placeNameMustMatch() {
+        assertTrue(Traffic.nameMatches("chung cư ori garden", "Ori Garden Đà Nẵng"))
+        assertTrue(!Traffic.nameMatches("chung cư ori garden", "Công Ty Quản Lý Nhà Chung Cư"))
+        assertTrue(!Traffic.nameMatches("ori garden", "English Garden"))
+        assertTrue(Traffic.nameMatches("thành cổ Huế", "Thành Cổ Huế, Phú Hậu"))
+    }
+
     private fun iv(a: Double, b: Double, s: Speed) = Interval(a, b, s)
 
     @Test fun cleanMergesAndDropsShort() {

@@ -19,21 +19,21 @@ class App : Application() {
     /** Chế độ mô hình anh chọn trong Cấu hình: "hybrid" (cả hai), "e2b" hoặc "e4b". */
     val modelMode: String get() = AppConfig.raw("mo_hinh").trim().lowercase().ifBlank { "hybrid" }
 
+    /** E2B luôn bật (chỉ lo tin tức: lọc, gắn chủ đề, tóm tắt). Cấu hình "mo_hinh" chỉ chọn có nạp E4B dự phòng cho trò chuyện hay không. */
     fun isEnabled(l: LlmManager) = when (modelMode) {
         "e2b" -> l === llmFast
-        "e4b" -> l === llmSmart
         else -> true
     }
 
-    /** Mô hình cho việc nhanh (đọc báo, chọn tin, rút ghi nhớ). Chỉ dùng E4B thì E4B làm luôn. */
-    val fast: LlmManager get() = if (modelMode == "e4b") llmSmart else llmFast
+    /** Mô hình cho việc tin tức: luôn là E2B (anh chốt E2B chỉ lo lọc tin và gắn chủ đề). */
+    val fast: LlmManager get() = llmFast
 
     /** Mô hình cho vai quản gia: E4B nếu sẵn sàng, không thì tạm dùng E2B. */
     val butler: LlmManager
         get() {
             when (modelMode) {
                 "e2b" -> return llmFast
-                "e4b" -> return llmSmart
+                "e4b" -> if (llmSmart.state.value is LlmManager.State.Ready || llmFast.state.value !is LlmManager.State.Ready) return llmSmart
             }
             val fastOk = llmFast.state.value is LlmManager.State.Ready
             if (fastOk && thermal.hot.value) return llmFast // máy nóng: dùng E2B nhẹ hơn

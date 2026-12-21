@@ -36,6 +36,9 @@ ket_nhe_doan = 5
 ket_nang_cham = 30
 ket_nang_doan = 10
 doi_duong_cham = 50
+dong_xe_phut_min = 2
+ket_phut_min = 3
+doi_duong_phut_min = 5
 chuyen_dai_km = 50
 ket_nhe_phut = 10
 ket_nang_phut = 20
@@ -97,10 +100,13 @@ gop_doan_m = 200"""
         val delayPct = if (staticS > 0) delayS / staticS * 100 else 0.0
         val delayMin = (delayS / 60).roundToInt()
 
+        // Phần trăm chỉ có nghĩa khi chậm đủ nhiều phút: đường 500 m chậm 1 phút (67%) không phải kẹt
+        val busyByDelay = delayPct >= s["dong_xe_cham"] && delayS >= s["dong_xe_phut_min"] * 60
+        val jamByDelay = delayS >= s["ket_phut_min"] * 60
         var level = Level.CLEAR
-        if (delayPct >= s["dong_xe_cham"] || slowPct >= s["dong_xe_slow"]) level = Level.BUSY
-        if (delayPct >= s["ket_nhe_cham"] || jamPct >= s["ket_nhe_doan"] || (longTrip && delayMin >= s["ket_nhe_phut"])) level = Level.LIGHT
-        if (delayPct >= s["ket_nang_cham"] || jamPct >= s["ket_nang_doan"] || (longTrip && delayMin >= s["ket_nang_phut"])) level = Level.HEAVY
+        if (busyByDelay || slowPct >= s["dong_xe_slow"]) level = Level.BUSY
+        if ((jamByDelay && delayPct >= s["ket_nhe_cham"]) || jamPct >= s["ket_nhe_doan"] || (longTrip && delayMin >= s["ket_nhe_phut"])) level = Level.LIGHT
+        if ((jamByDelay && delayPct >= s["ket_nang_cham"]) || jamPct >= s["ket_nang_doan"] || (longTrip && delayMin >= s["ket_nang_phut"])) level = Level.HEAVY
 
         // Bán kính cảnh báo theo tốc độ: phố 3 km, quốc lộ 5 km, cao tốc 8 km
         val city = when {
@@ -120,7 +126,7 @@ gop_doan_m = 200"""
 
         return Verdict(
             level = level, delayMin = delayMin, delayPct = delayPct.roundToInt(),
-            suggestDetour = delayPct > s["doi_duong_cham"],
+            suggestDetour = delayPct > s["doi_duong_cham"] && delayS >= s["doi_duong_phut_min"] * 60,
             totalMin = (durationS / 60).roundToInt(), remainingM = remaining,
             jamsAhead = jams, attention = att, attentionHeavy = attHeavy, attentionDistM = attDist, longTrip = longTrip,
         )
