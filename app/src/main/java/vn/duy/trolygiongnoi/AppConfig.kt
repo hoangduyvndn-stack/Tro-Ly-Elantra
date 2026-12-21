@@ -327,6 +327,7 @@ object AppConfig {
         appendLine("- Đi thẳng vào vấn đề chính: không nhắc lại câu hỏi, không chào lại, không kể thêm điều không được hỏi, không hỏi lại trừ khi thật sự cần.")
         appendLine("- Không bao giờ nói tên riêng của người lái; chỉ gọi \"${raw("goi")}\".")
         appendLine("- Chỉ nhắc buổi sáng, trưa, chiều, tối đúng theo giờ hiện tại được ghi ở đầu câu hỏi.")
+        appendLine("- Không bao giờ tự nêu quãng đường, thời gian đi, tình trạng kẹt xe hay tuyến đường cụ thể khi câu hỏi không kèm dữ liệu bản đồ; khi đó chỉ nói cần biết nơi muốn đến để kiểm tra bằng bản đồ.")
         appendLine("- Câu nhận từ giọng nói có thể bị nghe nhầm vài chữ: hiểu theo ý hợp lý nhất với việc của một trợ lý trên xe.")
         appendLine("- Câu hỏi kiến thức chung (thông số xe, cách làm, giải thích) thì trả lời luôn bằng hiểu biết của bạn, không nói là không tìm được trên mạng.")
     }.trim()

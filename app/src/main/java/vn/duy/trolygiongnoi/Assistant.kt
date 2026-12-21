@@ -128,9 +128,17 @@ class Assistant(
                     jamWord && Regex("\\b(duong nao|doan nao|o dau|cho nao|ten duong|khuc nao)\\b").containsMatchIn(n0) -> "traffic_where"
                     jamWord && (TRAFFIC_WHEN.containsMatchIn(n0) || TRAFFIC_NEAREST.containsMatchIn(n0)) -> "traffic_when"
                     jamWord -> "traffic_route"
+                    ROUTE_BEST.containsMatchIn(n0) -> "route_best"
                     else -> route
                 }
             }
+        }
+        // Vừa hỏi lại "nói thêm tên đường hoặc phường": câu này là phần bổ sung cho nơi đến đó
+        app.traffic.recentMissing()?.let { _ ->
+            val n0 = fold(utterance.lowercase())
+            val placey = Regex("\\b(phuong|quan|huyen|duong|thanh pho|tinh|o|tai|gan|canh|khu)\\b").containsMatchIn(n0)
+            if (route in setOf("llm", "traffic", "traffic_route", "route_info", "where") && utterance.split(Regex("\\s+")).size <= 14 &&
+                (placey || !isQuestion(n0))) route = "place_clarify"
         }
         AiLog.add("Hỏi", utterance, "hiểu là: ${ROUTE_LABEL[route] ?: route}")
         if (route != "llm" || !AppConfig.bool("doan_nghe_nham")) { dispatch(route, utterance); return }
@@ -188,6 +196,8 @@ class Assistant(
             "traffic" -> { newsMode = false; webAnswer(utterance, Web.TRAFFIC) }
             "traffic_route" -> { newsMode = false; trafficRoute(utterance, Traffic.Ask.TRAFFIC) }
             "route_info" -> { newsMode = false; trafficRoute(utterance, Traffic.Ask.DISTANCE) }
+            "route_best" -> { newsMode = false; trafficRoute(utterance, Traffic.Ask.BEST) }
+            "place_clarify" -> { newsMode = false; clarifyPlace(utterance) }
             "traffic_when" -> { newsMode = false; if (app.traffic.hasKey) trafficSay { app.traffic.whenJam() } else webAnswer(utterance, Web.TRAFFIC) }
             "traffic_where" -> { newsMode = false; if (app.traffic.hasKey) trafficSay { app.traffic.whereJam() } else webAnswer(utterance, Web.TRAFFIC) }
             "refresh" -> refreshNews()
@@ -203,6 +213,14 @@ class Assistant(
             "live" -> { newsMode = false; webAnswer(utterance, Web.LIVE) }
             else -> {
                 newsMode = false
+                // Chốt chặn: câu về đường đi / kẹt xe / quãng đường không được để AI tự trả lời khi chưa có dữ liệu TomTom
+                if (app.traffic.hasKey && ROUTEISH.containsMatchIn(n)) {
+                    AiLog.add("Elantra", "câu hỏi về đường đi: dùng dữ liệu TomTom, không để AI tự trả lời", "")
+                    if (recentDest() != null || destOf(utterance) != null)
+                        trafficRoute(utterance, if (ROUTE_BEST.containsMatchIn(n)) Traffic.Ask.BEST else Traffic.Ask.TRAFFIC)
+                    else reply(AppConfig.fill("Dạ, {goi} muốn đi tới đâu để {xung} kiểm tra đường ạ?"))
+                    return
+                }
                 askLlm(utterance, withNews = Regex("\\b(tin|bao|thoi su)\\b").containsMatchIn(nn))
             }
         }
@@ -258,6 +276,14 @@ class Assistant(
             if (d.isNullOrBlank()) AppConfig.fill("Dạ, {goi} muốn đi tới đâu ạ?")
             else app.traffic.checkRoute(d, from, ask)
         }
+    }
+
+    /** "Chung cư Ori Garden ở phường Hải Vân": tìm lại nơi vừa không thấy, kèm khu vực anh nói thêm. */
+    private fun clarifyPlace(utterance: String) {
+        val (dest, ask) = app.traffic.recentMissing() ?: run { askLlm(utterance, withNews = false); return }
+        val search = clarifiedQuery(dest, utterance)
+        AiLog.add("Elantra", "tìm lại “$dest” với thông tin anh nói thêm", "tìm: $search")
+        trafficSay { app.traffic.checkRoute(dest, null, ask, search) }
     }
 
     private fun trafficSay(block: suspend () -> String) {
@@ -882,6 +908,7 @@ class Assistant(
         private val ROUTE_LABEL = mapOf(
             "llm" to "trò chuyện / câu hỏi chung", "headlines" to "đọc tin mới", "more" to "tìm tin khác", "topic" to "tin theo chủ đề",
             "refresh" to "cập nhật lại tin", "number" to "đọc bài theo số", "next" to "đọc bài tiếp", "pick" to "chọn bài theo mô tả",
+            "route_best" to "hỏi tuyến đường hợp lý nhất", "place_clarify" to "nói thêm vị trí nơi đến",
             "summarize" to "tóm tắt bài", "full" to "đọc toàn bộ bài", "misread" to "báo đọc nhầm", "stop" to "dừng đọc", "weather" to "thời tiết", "traffic" to "giao thông (tin trên mạng)",
             "traffic_route" to "kiểm tra kẹt xe theo tuyến", "traffic_when" to "hỏi đoạn kẹt gần nhất", "traffic_where" to "hỏi đoạn nào đang kẹt", "route_info" to "hỏi quãng đường, thời gian đi",
             "where" to "hỏi vị trí", "speed" to "hỏi tốc độ", "navigate" to "chỉ đường", "open_app" to "mở ứng dụng", "list_apps" to "danh sách ứng dụng",
@@ -939,6 +966,22 @@ class Assistant(
         private val MORE = Regex("(tin|bai)( tuc)? khac|tim (them|tin khac|bai khac)|doi (tin|bai)|con (tin|bai) (nao|gi)|(them|nua) (vai |may |5 |nam )?(tin|bai)|(tin|bai) (nua|tiep theo khac)|(5|nam|vai|may) (tin|bai) (khac|nua|tiep)")
         private val MUSIC = Regex("\\b(mo|phat|bat|cho anh nghe|cho nghe|nghe) (nhac|bai hat|ca khuc|playlist)\\b")
         /** Câu có hai địa điểm "từ … đến …": là hỏi quãng đường/đường đi, không phải hỏi vị trí hay tốc độ hiện tại. */
+        /** "Tuyến đường nào hợp lý nhất", "nên đi đường nào", "có đường nào khác không". */
+        internal val ROUTE_BEST = Regex("(tuyen|duong|lo trinh|huong) (duong )?(nao|gi)\\b.*(hop ly|nhanh|tot|ngan|it ket|on|nen|toi uu)|nen (di|chay) (duong|tuyen|huong|loi) nao|(duong|tuyen|lo trinh) (khac|thay the|tranh|nhanh nhat|tot nhat|hop ly nhat|toi uu)|co (duong|tuyen|loi) nao khac|di (duong|loi|tuyen) nao")
+        /** Có ý hỏi về đường đi, quãng đường, kẹt xe (không được để AI tự bịa). */
+        internal val ROUTEISH = Regex("\\b(tuyen duong|lo trinh|duong di|di duong|duong nao|bao xa|cay so|\\d+ ?km|ket xe|tac duong|un tac|mat bao lau|bao lau (thi|moi) toi|may phut (nua|thi|moi))\\b")
+
+        /** Ghép nơi đến cũ với phần anh nói thêm: "ori garden" + "ở phường Hải Vân". */
+        internal fun clarifiedQuery(dest: String, utterance: String): String {
+            val cleaned = utterance.trim().trimEnd('.', '?', '!')
+                .replace(Regex("(?i)^(dạ|ờ|ừ|à|vâng|là|nó)\\s+"), "")
+                .replace(Regex("(?i)(?<!\\p{L})(nằm ở|ở|tại|thuộc|gần|cạnh|bên)(?!\\p{L})"), " ")
+                .replace(Regex("\\s+"), " ").trim()
+            val key = fold(dest.lowercase()).split(Regex("[^a-z0-9]+")).filter { it.length >= 2 && it !in setOf("chung", "cu", "khu", "toa", "nha") }
+            val f = fold(cleaned.lowercase())
+            return if (key.isNotEmpty() && key.all { f.contains(it) }) cleaned else "$dest $cleaned"
+        }
+
         private val TRAFFIC_WHEN = Regex("(khi nao|bao gio|luc nao|bao xa|bao lau|con bao (xa|lau)|may (km|ki lo met|phut)).*\\b(gap|toi|den|vao|het)\\b.*\\b(ket|tac|un)\\b|(gap|toi|den) (doan )?(ket|tac|un)( xe| duong)? (khi nao|bao gio|luc nao|chua)")
         private val TRAFFIC_NEAREST = Regex("(ket|tac|un tac|doan ket|cho ket)( xe)?( nao)? (gan nhat|dau tien|sap toi|phia truoc|truoc mat)|(gan nhat|sap toi|phia truoc).*\\b(ket|tac)\\b")
         private val TRAFFIC_WHERE = Regex("(doan|khuc|cho|noi) (duong )?nao( la| thi| dang| bi| hay)* (ket|tac|un|dong)|(ket|tac|un tac)( xe)? (o|tai|nam o) (dau|cho nao|doan nao|duong nao)|(duong|cho) nao (dang |bi )?(ket|tac)")
@@ -994,6 +1037,7 @@ class Assistant(
                 NAVIGATE.containsMatchIn(n) && !ROUTE_QUESTION.containsMatchIn(n) -> "navigate"
                 webOn && DIST_Q.containsMatchIn(n) && destOf(utterance) != null && !Regex("\\b(tin tuc|tin moi|ban tin|doc bao|bai bao)\\b").containsMatchIn(nn) &&
                     !Regex("\\b(ket|tac|un tac)\\b").containsMatchIn(n) -> "route_info"
+                webOn && ROUTE_BEST.containsMatchIn(n) -> "route_best"
                 webOn && (TRAFFIC_WHEN.containsMatchIn(n) || TRAFFIC_NEAREST.containsMatchIn(n)) -> "traffic_when"
                 webOn && TRAFFIC_WHERE.containsMatchIn(n) -> "traffic_where"
                 webOn && (TRAFFIC.containsMatchIn(n) || TRAFFIC_CHECK.containsMatchIn(n)) && destOf(utterance) != null &&

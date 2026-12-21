@@ -110,6 +110,21 @@ class NewsTagsTest {
         assertEquals("headlines", Assistant.routeName("hãy đọc tin tức"))
     }
 
+    @Test fun elantraIsATopicWord() {
+        val q = NewsTags.parseQuery("Hãy đọc tôi các tin về xe elantra")
+        assertEquals(listOf("xe hơi"), q.cats)
+        assertEquals(listOf("elantra"), q.words)
+    }
+
+    @Test fun routeQuestions() {
+        assertEquals("route_best", Assistant.routeName("Tuyến đường nào tôi đi sẽ là hợp lý nhất"))
+        assertEquals("route_best", Assistant.routeName("nên đi đường nào tới sân bay"))
+        assertEquals("Chung cư ori garden phường hải vân", Assistant.clarifiedQuery("chung cư ori garden", "Chung cư ori garden ở phường hải vân"))
+        assertEquals("ori garden phường Hải Vân", Assistant.clarifiedQuery("ori garden", "ở phường Hải Vân"))
+        assertEquals(listOf("hai van"), Traffic.areaTokens("Chung cư ori garden phường hải vân"))
+        assertTrue(Assistant.ROUTEISH.containsMatchIn(Assistant.fold("quãng đường từ đây về nhà bao xa")))
+    }
+
     @Test fun greetingMustMatchTimeOfDay() {
         assertFalse(Assistant.greetingOk("Chào anh, chiều nay anh muốn ăn gì?", "sáng"))
         assertFalse(Assistant.greetingOk("Chào buổi sáng anh, sáng nay ăn gì chưa?", "sáng"))

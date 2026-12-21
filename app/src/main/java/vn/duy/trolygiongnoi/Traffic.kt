@@ -28,7 +28,7 @@ import kotlin.math.sqrt
  */
 class Traffic(private val app: App) {
 
-    class ApiError(msg: String) : Exception(msg)
+    open class ApiError(msg: String) : Exception(msg)
 
     data class Step(val startM: Double, val endM: Double, val road: String?)
 
@@ -55,13 +55,21 @@ class Traffic(private val app: App) {
 
     // ---------------- Câu hỏi của anh ----------------
 
-    enum class Ask { TRAFFIC, DISTANCE }
+    enum class Ask { TRAFFIC, DISTANCE, BEST }
+
+    /** Nơi vừa tìm không ra (để câu anh nói tiếp, vd. "Ori Garden ở phường Hải Vân", được ghép vào tìm lại). */
+    @Volatile var missing: Triple<String, Ask, Long>? = null; private set
+    fun recentMissing(): Pair<String, Ask>? = missing?.takeIf { System.currentTimeMillis() - it.third < 3 * 60_000 }?.let { it.first to it.second }
+    fun clearMissing() { missing = null }
+    /** Ghi chú khi nơi đến chỉ tìm được gần đúng (theo khu vực), đọc kèm câu trả lời. */
+    @Volatile private var placeNote: String? = null
 
     /**
      * "Kiểm tra giao thông đoạn đi đến thành cổ Huế" / "tới Ori Garden cách bao xa" → câu trả lời.
      * Mặc định tính từ chỗ anh đang đứng (anh là người lái xe muốn đến đó). Chỉ khi anh nói "từ A đến B" thì [from] = A.
      */
-    suspend fun checkRoute(dest: String, from: String? = null, ask: Ask = Ask.TRAFFIC): String {
+    suspend fun checkRoute(dest: String, from: String? = null, ask: Ask = Ask.TRAFFIC, search: String = dest): String {
+        placeNote = null
         val gps = tools.gpsFix()
         val loc: Location
         if (from == null) {
@@ -71,11 +79,55 @@ class Traffic(private val app: App) {
             val p = try { withContext(Dispatchers.IO) { findPlace(from, gps) } } catch (e: ApiError) { return e.message.orEmpty() }
             loc = Location("place").apply { latitude = p[0]; longitude = p[1] }
         }
-        val trip = try { fetch(loc, dest) } catch (e: ApiError) { return e.message.orEmpty() }
-        val v = judge(trip, if (from == null) loc else Location("place").apply { latitude = trip.points[0][0]; longitude = trip.points[0][1] })
+        val trips = try { fetch(loc, dest, search, alternatives = ask == Ask.BEST) } catch (e: PlaceNotFound) {
+            missing = Triple(dest, ask, System.currentTimeMillis()); return e.message.orEmpty()
+        } catch (e: ApiError) { return e.message.orEmpty() }
+        missing = null
+        val trip = trips.first()
+        val at = if (from == null) loc else Location("place").apply { latitude = trip.points[0][0]; longitude = trip.points[0][1] }
+        val v = judge(trip, at)
         AiLog.add("Elantra", "kết luận: ${LEVEL_LABEL[v.level]}", verdictDetail(v))
         if (from == null) startMonitor(trip, v)
-        return if (ask == Ask.DISTANCE) describeDistance(trip, v, from) else describe(trip, v)
+        val note = placeNote?.let { "$it " }.orEmpty()
+        return note + when (ask) {
+            Ask.DISTANCE -> describeDistance(trip, v, from)
+            Ask.BEST -> describeBest(trips, at)
+            else -> describe(trip, v)
+        }
+    }
+
+    /** "Tuyến đường nào hợp lý nhất": so các tuyến TomTom đưa ra (đã tính kẹt xe), nói tuyến nhanh nhất đi qua đường nào. */
+    private fun describeBest(trips: List<Trip>, at: Location): String {
+        val ranked = trips.sortedBy { it.durationS }
+        val best = ranked.first()
+        val vb = judge(best, at)
+        val bestRoads = mainRoads(best)
+        val via = if (bestRoads.isEmpty()) "" else " qua ${bestRoads.joinToString(" rồi ")}"
+        val state = when (vb.level) {
+            Level.CLEAR -> "đường thông thoáng"
+            Level.BUSY -> "hơi đông xe"
+            Level.LIGHT -> "có đoạn kẹt, chậm khoảng ${TrafficRules.minText(maxOf(1, vb.delayMin))}"
+            Level.HEAVY -> "đang kẹt nặng, chậm khoảng ${TrafficRules.minText(maxOf(1, vb.delayMin))}"
+        }
+        val head = AppConfig.fill("Dạ, tới ${best.dest} hợp lý nhất là đi$via, khoảng ${TrafficRules.distText(best.totalM)}, " +
+            "mất chừng ${TrafficRules.minText(vb.totalMin)}, $state.")
+        val others = ranked.drop(1).take(2).mapNotNull { t ->
+            val roads = mainRoads(t).filter { it !in bestRoads }.ifEmpty { return@mapNotNull null }
+            val extra = ((t.durationS - best.durationS) / 60).toInt()
+            "Đi qua ${roads.joinToString(" và ")} thì lâu hơn khoảng ${TrafficRules.minText(maxOf(1, extra))}"
+        }
+        val tail = if (others.isEmpty()) AppConfig.fill(" Hiện không có tuyến khác tốt hơn ạ.") else " " + others.joinToString(". ") + " ạ."
+        AiLog.add("Elantra", "so ${trips.size} tuyến", ranked.joinToString(" | ") { t ->
+            "${mainRoads(t).joinToString(" → ").ifBlank { "?" }}: ${"%.1f".format(t.totalM / 1000)} km, ${(t.durationS / 60).toInt()} phút (thường ${(t.staticS / 60).toInt()})"
+        })
+        return head + tail
+    }
+
+    /** Hai, ba đường chính của tuyến (đoạn dài nhất), theo thứ tự đi qua. */
+    private fun mainRoads(t: Trip): List<String> {
+        val byRoad = t.steps.filter { it.road != null }.groupBy { roadLabel(it.road!!) }.mapValues { e -> e.value.sumOf { it.endM - it.startM } }
+        val top = byRoad.entries.filter { it.value >= t.totalM * 0.12 }.sortedByDescending { it.value }.take(3).map { it.key }.toSet()
+        return t.steps.mapNotNull { it.road?.let { r -> roadLabel(r) } }.distinct().filter { it in top }
     }
 
     private fun describeDistance(t: Trip, v: TrafficRules.Verdict, from: String?): String {
@@ -263,7 +315,9 @@ class Traffic(private val app: App) {
      * Vì vậy lấy 10 kết quả và chỉ nhận kết quả có ĐỦ các chữ chính trong tên (bỏ chữ chung như "chung cư", "khu").
      * TomTom không có thì hỏi bản đồ của điện thoại (Geocoder). Vẫn không có thì hỏi lại anh, không đoán bừa.
      */
-    private fun findPlace(dest: String, loc: Location?): DoubleArray {
+    class PlaceNotFound(msg: String) : ApiError(msg)
+
+    private fun findPlace(dest: String, loc: Location?, nameKey: String = dest): DoubleArray {
         destCache[dest.lowercase()]?.let { return it }
         if (!countCall()) throw ApiError(AppConfig.fill("Dạ, tháng này đã dùng hết số lần kiểm tra kẹt xe {goi} đặt trong Cấu hình ạ."))
         val (code, body) = get("https://api.tomtom.com/search/2/search/${enc(dest)}.json?key=$key&limit=10&typeahead=false&countrySet=VN" +
@@ -279,48 +333,67 @@ class Traffic(private val app: App) {
         }
         val here = loc?.let { doubleArrayOf(it.latitude, it.longitude) }
         fun km(p: DoubleArray) = here?.let { "%.1f km".format(haversine(it, p) / 1000) } ?: "?"
-        val good = cands.firstOrNull { nameMatches(dest, it.second) }
+        val good = cands.firstOrNull { nameMatches(nameKey, it.second) }
         val tried = cands.take(3).joinToString(", ") { "${it.first} (${km(it.third)})" }.ifBlank { "không có kết quả" }
         if (good != null) {
             AiLog.add("TomTom", "tìm “$dest”", "→ ${good.first}, cách ${km(good.third)}" + if (good !== cands.first()) "; bỏ kết quả gần mà sai tên: ${cands.first().first}" else "")
             return good.third.also { destCache[dest.lowercase()] = it }
         }
         // TomTom không có đúng tên: thử bản đồ của điện thoại
-        val geo = geocode(dest, here)
-        if (geo != null) {
-            AiLog.add("Bản đồ máy", "tìm “$dest”", "→ ${geo.first}, cách ${km(geo.second)}; TomTom chỉ có: $tried")
-            return geo.second.also { destCache[dest.lowercase()] = it }
+        val geo = geocode(dest, here, nameKey)
+        if (geo.found != null) {
+            val (label, p, exact) = geo.found
+            AiLog.add("Bản đồ máy", "tìm “$dest”", "→ $label, cách ${km(p)}" + (if (!exact) " (khớp theo khu vực, không đúng tên)" else "") + "; TomTom chỉ có: $tried")
+            if (!exact) placeNote = AppConfig.fill("Dạ, {xung} chưa có đúng vị trí $nameKey, nên tính tới khu vực ${label.substringBefore(',').ifBlank { label }}.")
+            return p.also { destCache[dest.lowercase()] = it }
         }
-        AiLog.add("TomTom", "không tìm thấy đúng tên “$dest”", "chỉ có: $tried")
-        throw ApiError(AppConfig.fill("Dạ, {xung} chưa tìm thấy chỗ nào đúng tên $dest. {goi} nói thêm tên đường hoặc quận giúp {xung} nha."))
+        AiLog.add("TomTom", "không tìm thấy đúng tên “$dest”", "chỉ có: $tried; bản đồ máy: ${geo.tried}")
+        throw PlaceNotFound(AppConfig.fill("Dạ, {xung} chưa tìm thấy chỗ nào đúng tên $nameKey. {goi} nói thêm tên đường hoặc phường giúp {xung} nha."))
     }
 
-    /** Hỏi Geocoder của điện thoại (dữ liệu bản đồ Google trên máy, không tốn lượt TomTom). */
-    private fun geocode(dest: String, here: DoubleArray?): Pair<String, DoubleArray>? = runCatching {
+    data class GeoResult(val found: Triple<String, DoubleArray, Boolean>?, val tried: String)
+
+    /**
+     * Hỏi Geocoder của điện thoại (dữ liệu bản đồ trên máy, không tốn lượt TomTom).
+     * Ưu tiên kết quả đúng tên; nếu anh có nói phường/quận thì nhận kết quả nằm đúng khu vực đó (báo rõ là gần đúng).
+     */
+    private fun geocode(dest: String, here: DoubleArray?, nameKey: String): GeoResult = runCatching {
+        if (!android.location.Geocoder.isPresent()) return GeoResult(null, "máy không có dịch vụ tìm địa chỉ")
         @Suppress("DEPRECATION")
         val list = android.location.Geocoder(app, java.util.Locale.forLanguageTag("vi-VN")).getFromLocationName(dest, 5).orEmpty()
-        list.map { a ->
-            val label = listOfNotNull(a.featureName, a.getAddressLine(0)).joinToString(", ")
+        val items = list.map { a ->
+            val label = listOfNotNull(a.featureName, a.getAddressLine(0)).distinct().joinToString(", ")
             label to doubleArrayOf(a.latitude, a.longitude)
-        }.filter { (label, p) -> nameMatches(dest, label) && (here == null || haversine(here, p) < 300_000) }
-            .minByOrNull { (_, p) -> here?.let { haversine(it, p) } ?: 0.0 }
-    }.getOrNull()
+        }.filter { (_, p) -> here == null || haversine(here, p) < 300_000 }
+        val tried = items.take(3).joinToString(" | ") { it.first }.ifBlank { "không có kết quả" }
+        val exact = items.filter { nameMatches(nameKey, it.first) }.minByOrNull { (_, p) -> here?.let { haversine(it, p) } ?: 0.0 }
+        if (exact != null) return GeoResult(Triple(exact.first, exact.second, true), tried)
+        val area = areaTokens(dest)
+        val byArea = if (area.isEmpty()) null else items.firstOrNull { (label, _) ->
+            val f = Assistant.fold(label.lowercase()); area.all { f.contains(it) }
+        }
+        GeoResult(byArea?.let { Triple(it.first, it.second, false) }, tried)
+    }.getOrElse { GeoResult(null, "lỗi: ${it.message}") }
 
-    private suspend fun fetch(loc: Location, dest: String): Trip = withContext(Dispatchers.IO) {
+    private suspend fun fetch(loc: Location, dest: String): Trip = fetch(loc, dest, dest, false).first()
+
+    private suspend fun fetch(loc: Location, dest: String, search: String, alternatives: Boolean): List<Trip> = withContext(Dispatchers.IO) {
         if (key.isBlank()) throw ApiError(AppConfig.fill("Dạ, {goi} chưa nhập khoá TomTom trong Cấu hình, mục Tra cứu mạng ạ."))
         try {
-            val to = findPlace(dest, loc)
+            val to = findPlace(search, loc, nameKey = dest)
             if (!countCall()) throw ApiError(AppConfig.fill("Dạ, tháng này đã dùng hết số lần kiểm tra kẹt xe {goi} đặt trong Cấu hình ạ."))
             val heading = if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 3) "&vehicleHeading=${loc.bearing.toInt()}" else ""
             val url = "https://api.tomtom.com/routing/1/calculateRoute/${loc.latitude},${loc.longitude}:${to[0]},${to[1]}/json?key=$key" +
                 "&traffic=true&sectionType=traffic&computeTravelTimeFor=all&routeType=fastest&travelMode=car" +
-                "&instructionsType=text&language=vi-VN$heading"
+                "&instructionsType=text&language=vi-VN$heading" + if (alternatives) "&maxAlternatives=2" else ""
             val (code, body) = get(url)
             if (code !in 200..299) throw httpError(code, body, dest)
-            val t = parse(body, dest, loc) ?: throw ApiError(AppConfig.fill("Dạ, chưa tìm được đường tới $dest ạ."))
+            val n = JSONObject(body).optJSONArray("routes")?.length() ?: 0
+            val ts = (0 until maxOf(1, n)).mapNotNull { parse(body, dest, loc, it) }
+            val t = ts.firstOrNull() ?: throw ApiError(AppConfig.fill("Dạ, chưa tìm được đường tới $dest ạ."))
             lastTrip = t
-            AiLog.add("TomTom", "tuyến tới $dest", tripDetail(t))
-            t
+            AiLog.add("TomTom", "tuyến tới $dest", tripDetail(t) + if (ts.size > 1) "; thêm ${ts.size - 1} tuyến khác" else "")
+            ts
         } catch (e: ApiError) { throw e } catch (e: Exception) {
             Log.w("Traffic", "fetch", e)
             throw ApiError(AppConfig.fill("Dạ, mạng đang yếu nên {xung} chưa kiểm tra được đường ạ."))
@@ -389,6 +462,12 @@ class Traffic(private val app: App) {
             "phuong", "xa", "thanh", "pho", "tinh", "duong", "so", "cua", "hang", "sieu", "thi", "trung", "tam", "khach", "san", "benh", "vien",
             "truong", "cho", "cho", "the", "va", "o", "tai", "toi", "den", "di", "ve", "ra", "vao", "cai", "noi", "dia", "chi")
 
+        /** Chữ chỉ khu vực anh nói thêm: "… ở phường Hải Vân" → ["hai van"]. */
+        fun areaTokens(q: String): List<String> =
+            Regex("(?:phuong|quan|huyen|xa|thi xa|thi tran|tp|thanh pho|tinh)\\s+([a-z0-9 ]{2,25}?)(?=\\s*(?:,|$|phuong|quan|huyen|thanh pho|tinh))")
+                .findAll(Assistant.fold(q.lowercase()).replace(Regex("[^a-z0-9, ]"), " ").replace(Regex("\\s+"), " ").trim())
+                .map { it.groupValues[1].trim() }.filter { it.length >= 2 }.toList()
+
         /** Tên kết quả có đủ các chữ chính của nơi anh nói không ("chung cư ori garden" cần "ori" và "garden"). */
         fun nameMatches(query: String, candidate: String): Boolean {
             fun toks(x: String) = Assistant.fold(x.lowercase()).split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
@@ -410,8 +489,8 @@ class Traffic(private val app: App) {
          * Đọc trả lời của TomTom calculateRoute thành chuyến đi (tách ra để kiểm thử).
          * Đoạn TRAFFIC: kẹt (JAM mức 2–4, đường cấm) tính là kẹt; mức nhẹ và loại khác tính là đông/chậm.
          */
-        internal fun parse(json: String, dest: String, origin: Location): Trip? {
-            val r = JSONObject(json).optJSONArray("routes")?.optJSONObject(0) ?: return null
+        internal fun parse(json: String, dest: String, origin: Location, index: Int = 0): Trip? {
+            val r = JSONObject(json).optJSONArray("routes")?.optJSONObject(index) ?: return null
             val pts = ArrayList<DoubleArray>()
             val legs = r.optJSONArray("legs")
             if (legs != null) for (l in 0 until legs.length()) {

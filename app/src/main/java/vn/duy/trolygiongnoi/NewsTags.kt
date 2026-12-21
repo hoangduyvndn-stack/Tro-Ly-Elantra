@@ -110,7 +110,7 @@ object NewsTags {
     private val STOP = setOf("doc", "cac", "nhung", "tin", "tuc", "moi", "nhat", "ve", "chu", "de", "bai", "bao", "cho", "anh", "em", "nghe", "hay",
         "di", "nhe", "nha", "lien", "quan", "doi", "sang", "chuyen", "toi", "minh", "muon", "xem", "gan", "day", "hom", "nay", "mot", "so", "vai",
         "loai", "dang", "co", "gi", "nao", "khong", "giup", "the", "la", "cua", "va", "voi", "tim", "kiem", "loc", "danh", "sach", "noi", "dung",
-        "thong", "tin", "thu", "elantra", "oi", "a", "o", "trong", "tren", "nhieu", "it", "dau", "duoc", "kia", "hon")
+        "thong", "tin", "thu", "oi", "a", "o", "trong", "tren", "nhieu", "it", "dau", "duoc", "kia", "hon")
 
     /** "Đọc các chủ đề về các game giảm giá" → loại [game] + ý [giảm giá]. "Tin về GTA 6" → từ [gta 6]. */
     fun parseQuery(utterance: String): Query {

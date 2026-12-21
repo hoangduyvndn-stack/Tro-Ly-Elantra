@@ -1,8 +1,8 @@
 {
-  "versionCode": 26,
-  "versionName": "0.21.1",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.21.1.apk",
-  "notes": "Sửa tìm sai nơi đến (chỉ nhận chỗ đúng tên, TomTom không có thì hỏi bản đồ của máy, không thấy thì hỏi lại). Không báo kẹt khi chỉ chậm dưới 3 phút. Gắn chủ đề tin luôn do Gemma E2B làm.",
+  "versionCode": 27,
+  "versionName": "0.22.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.22.0.apk",
+  "notes": "Hỏi \"tuyến đường nào hợp lý nhất\" thì so các tuyến TomTom. Câu nói thêm vị trí (vd. \"ở phường Hải Vân\") được ghép để tìm lại nơi đến, có tìm bằng bản đồ của máy. AI không còn tự trả lời quãng đường, kẹt xe khi chưa có dữ liệu TomTom. Tin về \"xe Elantra\" lọc đúng chữ Elantra.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",
