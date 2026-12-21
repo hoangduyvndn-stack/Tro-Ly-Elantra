@@ -32,7 +32,7 @@ object AiLog {
     }
 
     fun add(who: String, what: String, detail: String = "") {
-        val shortWhat = what.split(Regex("\\s+")).take(15).joinToString(" ")
+        val shortWhat = if (who == "Hỏi" || who == "Trả lời") what else what.split(Regex("\\s+")).take(15).joinToString(" ")
         val e = Entry(System.currentTimeMillis(), who, shortWhat, detail.take(1200))
         Log.i("AiLog", "$who: $shortWhat | $detail")
         synchronized(items) {
@@ -52,10 +52,41 @@ object AiLog {
 
     fun clear() { synchronized(items) { items.clear() }; runCatching { file?.writeText("") } }
 
-    fun format(e: Entry, withDetail: Boolean = true) = "+ ${FMT.format(Date(e.at))} ${e.who}: ${e.what}" +
-        if (withDetail && e.detail.isNotBlank()) "\n    " + e.detail.replace("\n", "\n    ") else ""
+    private val DAY = SimpleDateFormat("dd/MM", Locale.US)
+    private val HM = SimpleDateFormat("HH:mm", Locale.US)
 
-    fun text(withDetail: Boolean = true) = snapshot().asReversed().joinToString("\n") { format(it, withDetail) }
+    private fun line(e: Entry): String {
+        val d = e.detail.replace("\n", " ").let { if (it.length > 220) it.take(220) + "…" else it }
+        return when (e.who) {
+            "Trả lời" -> "   → Trả lời: " + e.what.let { w -> (w + if (d.isNotBlank()) " $d" else "").let { if (it.length > 240) it.take(240) + "…" else it } }
+            else -> "   · ${e.who}: ${e.what}" + if (d.isNotBlank()) " — $d" else ""
+        }
+    }
+
+    /**
+     * Gọn, dễ kiểm tra: mỗi câu anh hỏi là một khối (giờ:phút, câu hỏi, cách hiểu, từng bước, câu trả lời),
+     * khối mới nhất ở trên cùng, có dòng ngày khi sang ngày khác.
+     */
+    fun text(withDetail: Boolean = true): String {
+        val blocks = ArrayList<MutableList<Entry>>()
+        for (e in snapshot()) {
+            if (e.who == "Hỏi" || blocks.isEmpty()) blocks += mutableListOf(e) else blocks.last() += e
+        }
+        val sb = StringBuilder()
+        var lastDay = ""
+        for (blk in blocks.asReversed()) {
+            val h = blk.first()
+            val day = DAY.format(Date(h.at))
+            if (day != lastDay) { sb.append("── ").append(day).append(" ──\n"); lastDay = day }
+            if (h.who == "Hỏi") {
+                sb.append(HM.format(Date(h.at))).append("  “").append(h.what).append("”\n")
+                if (h.detail.isNotBlank()) sb.append("   · ").append(h.detail).append('\n')
+                blk.drop(1).forEach { sb.append(if (withDetail) line(it) else line(it.copy(detail = ""))).append('\n') }
+            } else blk.forEach { sb.append(HM.format(Date(it.at))).append(line(it).replaceFirst("   ", " ")).append('\n') }
+            sb.append('\n')
+        }
+        return sb.toString().trimEnd()
+    }
 }
 
 /** AI nào đang trả lời, để màn hình chính chỉ hiện một dòng gọn. */

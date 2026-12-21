@@ -116,14 +116,21 @@ class Assistant(
         cancel()
         val webOn = AppConfig.bool("tra_cuu_mang")
         var route = routeName(utterance, newsMode, webOn)
-        // Vừa hỏi kẹt xe một tuyến (trong 30 phút): câu hỏi tiếp có chữ kẹt/tắc thì vẫn hiểu là hỏi về tuyến đó
-        if (route == "llm" || route == "traffic") {
+        // Vừa hỏi đường tới một nơi (trong 30 phút): "đoạn đường đó", "chỗ đó"... là nơi vừa hỏi
+        recentDest()?.let { _ ->
             val n0 = fold(utterance.lowercase())
-            val t = app.traffic.lastTrip
-            if (t != null && System.currentTimeMillis() - t.at < 30 * 60_000 && Regex("\\b(ket|tac|un tac|dong xe)\\b").containsMatchIn(n0) && destOf(utterance) == null)
-                route = if (Regex("\\b(duong nao|doan nao|o dau|cho nao|ten duong|khuc nao)\\b").containsMatchIn(n0)) "traffic_where" else "traffic_when"
+            if (destOf(utterance) == null && route in setOf("llm", "traffic", "traffic_when", "traffic_where")) {
+                val jamWord = Regex("\\b(ket|tac|un tac|dong xe|thong thoang)\\b").containsMatchIn(n0)
+                route = when {
+                    DIST_Q.containsMatchIn(n0) -> "route_info"
+                    jamWord && Regex("\\b(duong nao|doan nao|o dau|cho nao|ten duong|khuc nao)\\b").containsMatchIn(n0) -> "traffic_where"
+                    jamWord && (TRAFFIC_WHEN.containsMatchIn(n0) || TRAFFIC_NEAREST.containsMatchIn(n0)) -> "traffic_when"
+                    jamWord -> "traffic_route"
+                    else -> route
+                }
+            }
         }
-        AiLog.add("Bộ hiểu lệnh", "hiểu là: ${ROUTE_LABEL[route] ?: route}", "câu: \"$utterance\"")
+        AiLog.add("Hỏi", utterance, "hiểu là: ${ROUTE_LABEL[route] ?: route}")
         if (route != "llm" || !AppConfig.bool("doan_nghe_nham")) { dispatch(route, utterance); return }
         // 1) Bộ nhận giọng thường trả về vài cách nghe: cách nào khớp một lệnh rõ ràng thì dùng
         alternatives.asSequence().drop(1).map { it.trim() }.filter { it.isNotBlank() && it != utterance }
@@ -175,7 +182,8 @@ class Assistant(
             "open_app" -> openApp(OPEN_APP.find(q)!!.groupValues.last())
             "weather" -> { newsMode = false; webAnswer(utterance, Web.WEATHER) }
             "traffic" -> { newsMode = false; webAnswer(utterance, Web.TRAFFIC) }
-            "traffic_route" -> { newsMode = false; trafficRoute(utterance) }
+            "traffic_route" -> { newsMode = false; trafficRoute(utterance, Traffic.Ask.TRAFFIC) }
+            "route_info" -> { newsMode = false; trafficRoute(utterance, Traffic.Ask.DISTANCE) }
             "traffic_when" -> { newsMode = false; if (app.traffic.hasKey) trafficSay { app.traffic.whenJam() } else webAnswer(utterance, Web.TRAFFIC) }
             "traffic_where" -> { newsMode = false; if (app.traffic.hasKey) trafficSay { app.traffic.whereJam() } else webAnswer(utterance, Web.TRAFFIC) }
             "refresh" -> refreshNews()
@@ -225,13 +233,24 @@ class Assistant(
 
     // ---------------- Kẹt xe theo tuyến (Google Routes API) ----------------
 
-    private fun trafficRoute(utterance: String) {
-        if (!app.traffic.hasKey) { webAnswer(utterance, Web.TRAFFIC); return }
-        val dest = destOf(utterance)
+    /** Nơi vừa hỏi đường (trong 30 phút), cho câu hỏi tiếp kiểu "đoạn đường đó". */
+    private fun recentDest(): String? = app.traffic.lastTrip?.takeIf { System.currentTimeMillis() - it.at < 30 * 60_000 }?.dest
+
+    /**
+     * Câu hỏi về đường đi: luôn tính từ chỗ anh đang đứng tới nơi anh muốn đến (anh là người lái xe).
+     * Chỉ khi nói "từ A đến B" mới tính giữa A và B.
+     */
+    private fun trafficRoute(utterance: String, ask: Traffic.Ask) {
+        if (!app.traffic.hasKey) {
+            if (ask == Traffic.Ask.TRAFFIC) webAnswer(utterance, Web.TRAFFIC) else askLlm(utterance, withNews = false)
+            return
+        }
+        val from = originOf(utterance)
+        val dest = destOf(utterance) ?: recentDest()
         trafficSay {
             val d = dest ?: extractQuery(utterance).first
-            if (d.isNullOrBlank()) AppConfig.fill("Dạ, {goi} muốn kiểm tra đường đi tới đâu ạ?")
-            else app.traffic.checkRoute(d)
+            if (d.isNullOrBlank()) AppConfig.fill("Dạ, {goi} muốn đi tới đâu ạ?")
+            else app.traffic.checkRoute(d, from, ask)
         }
     }
 
@@ -243,6 +262,7 @@ class Assistant(
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 AppConfig.fill("Dạ, {xung} chưa kiểm tra được đường lúc này ạ.")
             }
+            AiLog.add("Trả lời", text)
             onText(text); speaker.append(text); speaker.endStream()
         }
     }
@@ -282,8 +302,8 @@ class Assistant(
         onText("…")
         job = scope.launch {
             val loc = tools.gpsFix()
-            AiLog.add("GPS", if (loc == null) "không lấy được vị trí" else "lấy vị trí", loc?.let { gpsDetail(it) }.orEmpty() +
-                if (!tools.hasFineLocation()) " (app chỉ có quyền vị trí gần đúng)" else "")
+            AiLog.add("GPS", if (loc == null) "không lấy được vị trí" else "vị trí của anh", loc?.let { gpsDetail(it) }.orEmpty() +
+                if (!tools.hasFineLocation()) ", chỉ có quyền vị trí gần đúng" else "")
             val text = if (loc == null) AppConfig.fill("Dạ, {xung} chưa lấy được vị trí. {goi} kiểm tra giúp {xung} đã bật GPS và cho app quyền vị trí chưa ạ.")
             else if (speed) {
                 val kmh = if (loc.hasSpeed()) Math.round(loc.speed * 3.6) else null
@@ -301,8 +321,10 @@ class Assistant(
         }
     }
 
-    private fun gpsDetail(l: android.location.Location) = "%.5f, %.5f ±%d m, nguồn %s, cách đây %d giây".format(
-        l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy.toInt() else -1, l.provider, (System.currentTimeMillis() - l.time) / 1000)
+    private fun gpsDetail(l: android.location.Location) = "%.5f, %.5f (±%d m)".format(
+        l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy.toInt() else -1)
+
+    private fun secs(t0: Long) = "%.1f giây".format((System.currentTimeMillis() - t0) / 1000.0)
 
     private fun listApps() {
         val apps = launcher.installed()
@@ -350,7 +372,7 @@ class Assistant(
         val t0 = System.currentTimeMillis()
         return try {
             app.fast.oneShot(FAST_SYSTEM, prompt, maxTokens = maxTokens).also {
-                AiLog.add(name, what, "trả lời sau ${System.currentTimeMillis() - t0} ms: ${it.replace('\n', ' ').take(160)}")
+                AiLog.add(name, what, "${secs(t0)}: ${it.replace('\n', ' ').take(140)}")
             }
         } catch (t: Throwable) {
             if (t !is kotlinx.coroutines.CancellationException) AiLog.add(name, "$what bị lỗi", t.message.orEmpty())
@@ -528,6 +550,7 @@ class Assistant(
     }
 
     private fun speakListNow(list: List<Article>, intro: String, header: String) {
+        AiLog.add("Trả lời", "đọc ${list.size} tin: " + list.joinToString(" | ") { "${it.source}: ${it.title.take(40)}" })
         lastArticle = -1
         newsMode = true
         val withSource = AppConfig.bool("doc_ten_bao")
@@ -656,7 +679,7 @@ class Assistant(
                         app.gemini.ask(AppConfig.systemPrompt(), prompt, fresh) { if (firstMs < 0) firstMs = System.currentTimeMillis() - t0; consume(it) }
                         answered = sanitize(full.toString()).isNotBlank()
                         AiStatus.ok(app)
-                        AiLog.add("Gemini", "trả lời câu hỏi", "chữ đầu sau $firstMs ms, xong sau ${System.currentTimeMillis() - t0} ms, ${full.length} ký tự")
+                        AiLog.add("Gemini", "trả lời", "chữ đầu ${"%.1f".format(firstMs / 1000.0)} giây, xong ${secs(t0)}")
                     } catch (e: GeminiClient.Failed) {
                         AiLog.add("Gemini", "không kết nối được, chuyển sang ${AiStatus.nameOf(app, model)}", e.message.orEmpty())
                         AiStatus.fellBack(AiStatus.nameOf(app, model))
@@ -682,8 +705,8 @@ class Assistant(
                     }
                     val t1 = System.currentTimeMillis()
                     runCatching { run(prompt, fresh) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                    AiLog.add(name, if (display != null) "tóm tắt bài báo" else "trả lời câu hỏi",
-                        "xong sau ${System.currentTimeMillis() - t1} ms, ${full.length} ký tự" + if (cloud) " (Gemini đang tạm bỏ qua)" else "")
+                    AiLog.add(name, if (display != null) "tóm tắt bài báo" else "trả lời",
+                        "xong ${secs(t1)}" + if (cloud) ", Gemini đang tạm bỏ qua" else "")
                 }
                 // Trả lời rỗng (thường do hội thoại/dữ liệu quá dài): thử lại một lần với hội thoại mới, câu hỏi gọn
                 if (sanitize(full.toString()).isBlank() && model.state.value is LlmManager.State.Ready) {
@@ -691,6 +714,7 @@ class Assistant(
                     run(AppConfig.contextLine() + "\n" + question + "\n(Trả lời ngắn gọn bằng hiểu biết của bạn.)", true)
                 }
                 val clean = sanitize(full.toString())
+                AiLog.add("Trả lời", clean.ifBlank { "(trống)" })
                 if (clean.length > spoken) speaker.append(clean.substring(spoken))
                 if (clean.isBlank()) speaker.append(AppConfig.text("khong_nghe_ro"))
                 else if (display == null && AppConfig.bool("nho_dai_han")) {
@@ -736,6 +760,7 @@ class Assistant(
     fun say(text: String) { cancel(); reply(text) }
 
     private fun reply(text: String) {
+        AiLog.add("Trả lời", text)
         onText(text)
         speaker.say(text)
     }
@@ -746,7 +771,7 @@ class Assistant(
             "llm" to "trò chuyện / câu hỏi chung", "headlines" to "đọc tin mới", "more" to "tìm tin khác", "topic" to "tin theo chủ đề",
             "refresh" to "cập nhật lại tin", "number" to "đọc bài theo số", "next" to "đọc bài tiếp", "pick" to "chọn bài theo mô tả",
             "summarize" to "tóm tắt bài", "stop" to "dừng đọc", "weather" to "thời tiết", "traffic" to "giao thông (tin trên mạng)",
-            "traffic_route" to "kiểm tra kẹt xe theo tuyến", "traffic_when" to "hỏi đoạn kẹt gần nhất", "traffic_where" to "hỏi đoạn nào đang kẹt",
+            "traffic_route" to "kiểm tra kẹt xe theo tuyến", "traffic_when" to "hỏi đoạn kẹt gần nhất", "traffic_where" to "hỏi đoạn nào đang kẹt", "route_info" to "hỏi quãng đường, thời gian đi",
             "where" to "hỏi vị trí", "speed" to "hỏi tốc độ", "navigate" to "chỉ đường", "open_app" to "mở ứng dụng", "list_apps" to "danh sách ứng dụng",
             "remember" to "ghi nhớ", "forget" to "quên ghi nhớ", "instruction" to "lời dặn", "recall" to "nhắc lại ghi nhớ", "music" to "nhạc", "live" to "tra cứu mạng",
         )
@@ -801,12 +826,23 @@ class Assistant(
         private val TRAFFIC_WHERE = Regex("(doan|khuc|cho|noi) (duong )?nao( la| thi| dang| bi| hay)* (ket|tac|un|dong)|(ket|tac|un tac)( xe)? (o|tai|nam o) (dau|cho nao|doan nao|duong nao)|(duong|cho) nao (dang |bi )?(ket|tac)")
         private val TRAFFIC_CHECK = Regex("kiem tra (tinh trang |tinh hinh )?(doan |con )?(duong|tuyen|giao thong|chuyen di|ket xe)|(duong|tuyen|chuyen) (di )?(den|toi|ve|ra|vao) .*(ket|tac|dong|thong thoang|the nao|ra sao)")
 
+        internal val DIST_Q = Regex("\\b(cach (day )?bao xa|cach bao nhieu|bao xa|bao lau|mat bao (lau|nhieu)|mat may|het bao (lau|nhieu)|may (km|ki lo met|kilomet|cay so|phut|tieng)|bao nhieu (km|ki lo met|kilomet|cay so|phut|tieng)|xa khong|con xa|cach day)\\b")
+
+        /** Điểm đi khi anh nói "từ A đến B" (null = tính từ chỗ anh đang đứng). */
+        internal fun originOf(utterance: String): String? {
+            val m = Regex("(?i)(?<!\\p{L})từ\\s+(.+?)\\s+(?:đi\\s+)?(?:đến|tới|ra|vào|về)\\s+").find(utterance) ?: return null
+            val o = m.groupValues[1].trim().removePrefix("chỗ ").trim()
+            val f = fold(o.lowercase())
+            if (o.length < 2 || Regex("^(day|cho nay|nha|vi tri (hien tai|cua anh)|cho anh|noi anh|anh|em|bay gio|gio)$").matches(f)) return null
+            return o
+        }
+
         /** Nơi đến trong câu: "… đoạn đi đến thành cổ Huế" → "thành cổ Huế". */
         internal fun destOf(utterance: String): String? {
             val q = utterance.trim().trimEnd('.', '?', '!')
             val m = Regex("(?i)(?<!\\p{L})(?:đi đến|đi tới|đi về|đi ra|đi vào|đến|tới|về|ra|vào)\\s+(.+)$").find(q) ?: return null
             var d = m.groupValues[1]
-            d = d.replace(Regex("(?i)\\s+(có|thế nào|ra sao|như thế nào|hiện|bây giờ|lúc này|hôm nay|không|nhé|nha|giúp|cho anh|cho em|với|đang|bị|sao rồi|thì sao|kẹt|tắc|đông)(?!\\p{L}).*$"), "").trim()
+            d = d.replace(Regex("(?i)\\s+(có|thế nào|ra sao|như thế nào|hiện|bây giờ|lúc này|hôm nay|không|nhé|nha|giúp|cho anh|cho em|với|đang|bị|sao rồi|thì sao|kẹt|tắc|đông|cách|mất|bao xa|bao lâu|mấy|bao nhiêu|còn|hết|xa không|là bao|thì|tầm|khoảng)(?!\\p{L}).*$"), "").trim()
             val f = fold(d.lowercase())
             if (d.length < 2 || Regex("^(sao|the|nhu|nao|day|do|kia|dau|chua|roi)\\b").containsMatchIn(f)) return null
             return d
@@ -837,6 +873,8 @@ class Assistant(
                 Regex("(em|ban|elantra)?.*(nho|biet) (gi|nhung gi|duoc gi) ve (anh|toi|minh)").containsMatchIn(n) -> "recall"
                 MUSIC.containsMatchIn(n) && !isQuestion(n) -> "music"
                 NAVIGATE.containsMatchIn(n) && !ROUTE_QUESTION.containsMatchIn(n) -> "navigate"
+                webOn && DIST_Q.containsMatchIn(n) && destOf(utterance) != null && !Regex("\\b(tin tuc|tin moi|ban tin|doc bao|bai bao)\\b").containsMatchIn(nn) &&
+                    !Regex("\\b(ket|tac|un tac)\\b").containsMatchIn(n) -> "route_info"
                 webOn && (TRAFFIC_WHEN.containsMatchIn(n) || TRAFFIC_NEAREST.containsMatchIn(n)) -> "traffic_when"
                 webOn && TRAFFIC_WHERE.containsMatchIn(n) -> "traffic_where"
                 webOn && (TRAFFIC.containsMatchIn(n) || TRAFFIC_CHECK.containsMatchIn(n)) && destOf(utterance) != null &&

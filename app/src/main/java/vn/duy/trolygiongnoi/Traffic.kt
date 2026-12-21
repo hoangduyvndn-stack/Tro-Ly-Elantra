@@ -55,18 +55,42 @@ class Traffic(private val app: App) {
 
     // ---------------- Câu hỏi của anh ----------------
 
-    /** "Kiểm tra giao thông đoạn đi đến thành cổ Huế" → câu trả lời. */
-    suspend fun checkRoute(dest: String): String {
-        val loc = tools.gpsFix()
-        AiLog.add("GPS", if (loc == null) "không lấy được vị trí" else "lấy vị trí để tính tuyến",
-            loc?.let { "%.5f, %.5f ±%d m, nguồn %s".format(it.latitude, it.longitude, if (it.hasAccuracy()) it.accuracy.toInt() else -1, it.provider) }.orEmpty())
-        loc ?: return AppConfig.fill("Dạ, {xung} chưa lấy được vị trí GPS nên chưa kiểm tra đường được ạ.")
+    enum class Ask { TRAFFIC, DISTANCE }
+
+    /**
+     * "Kiểm tra giao thông đoạn đi đến thành cổ Huế" / "tới Ori Garden cách bao xa" → câu trả lời.
+     * Mặc định tính từ chỗ anh đang đứng (anh là người lái xe muốn đến đó). Chỉ khi anh nói "từ A đến B" thì [from] = A.
+     */
+    suspend fun checkRoute(dest: String, from: String? = null, ask: Ask = Ask.TRAFFIC): String {
+        val gps = tools.gpsFix()
+        val loc: Location
+        if (from == null) {
+            AiLog.add("GPS", if (gps == null) "không lấy được vị trí" else "vị trí của anh", gps?.let { locText(it) }.orEmpty())
+            loc = gps ?: return AppConfig.fill("Dạ, {xung} chưa lấy được vị trí GPS nên chưa tính đường được ạ.")
+        } else {
+            val p = try { withContext(Dispatchers.IO) { findPlace(from, gps) } } catch (e: ApiError) { return e.message.orEmpty() }
+            loc = Location("place").apply { latitude = p[0]; longitude = p[1] }
+        }
         val trip = try { fetch(loc, dest) } catch (e: ApiError) { return e.message.orEmpty() }
-        val v = judge(trip, loc)
-        AiLog.add("Elantra", "đánh giá: ${LEVEL_LABEL[v.level]}", verdictDetail(v))
-        startMonitor(trip, v)
-        return describe(trip, v)
+        val v = judge(trip, if (from == null) loc else Location("place").apply { latitude = trip.points[0][0]; longitude = trip.points[0][1] })
+        AiLog.add("Elantra", "kết luận: ${LEVEL_LABEL[v.level]}", verdictDetail(v))
+        if (from == null) startMonitor(trip, v)
+        return if (ask == Ask.DISTANCE) describeDistance(trip, v, from) else describe(trip, v)
     }
+
+    private fun describeDistance(t: Trip, v: TrafficRules.Verdict, from: String?): String {
+        val start = if (from == null) AppConfig.fill("từ chỗ {goi}") else "từ $from"
+        val traffic = when (v.level) {
+            Level.CLEAR -> ", đường đang thông thoáng"
+            Level.BUSY -> ", đường hơi đông"
+            Level.LIGHT -> ", có dấu hiệu kẹt xe, chậm khoảng ${TrafficRules.minText(maxOf(1, v.delayMin))}"
+            Level.HEAVY -> ", đường kẹt nặng, chậm khoảng ${TrafficRules.minText(maxOf(1, v.delayMin))}"
+        }
+        return AppConfig.fill("Dạ, $start tới ${t.dest} khoảng ${TrafficRules.distText(t.totalM)}, đi mất chừng ${TrafficRules.minText(v.totalMin)}$traffic ạ.") +
+            (if (v.suggestDetour) AppConfig.fill(" {goi} cân nhắc đi đường khác nha.") else "")
+    }
+
+    private fun locText(l: Location) = "%.5f, %.5f (±%d m)".format(l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy.toInt() else -1)
 
     /** "Khi nào sẽ gặp kẹt xe": đoạn kẹt gần nhất phía trước trên tuyến vừa hỏi. */
     suspend fun whenJam(): String {
@@ -109,7 +133,7 @@ class Traffic(private val app: App) {
     /** Tuyến vừa hỏi, gọi lại nếu cũ hơn 3 phút. */
     private suspend fun fresh(): Pair<Trip, Location>? {
         val t = lastTrip ?: return null.also { AiLog.add("Elantra", "chưa có tuyến nào vừa kiểm tra", "") }
-        AiLog.add("Elantra", "dùng tuyến tới ${t.dest} (kiểm tra ${(System.currentTimeMillis() - t.at) / 60000} phút trước)", "")
+        AiLog.add("Elantra", "dùng tuyến vừa hỏi tới ${t.dest}", "")
         val loc = tools.gpsFix() ?: t.origin
         if (System.currentTimeMillis() - t.at <= 3 * 60_000) return t to loc
         return runCatching { fetch(loc, t.dest) to loc }.getOrElse { t to loc }
@@ -234,17 +258,17 @@ class Traffic(private val app: App) {
     }
 
     /** Tìm toạ độ nơi đến bằng TomTom Search, ưu tiên gần vị trí hiện tại, trong Việt Nam. */
-    private fun findPlace(dest: String, loc: Location): DoubleArray {
+    private fun findPlace(dest: String, loc: Location?): DoubleArray {
         destCache[dest.lowercase()]?.let { return it }
         if (!countCall()) throw ApiError(AppConfig.fill("Dạ, tháng này đã dùng hết số lần kiểm tra kẹt xe {goi} đặt trong Cấu hình ạ."))
         val (code, body) = get("https://api.tomtom.com/search/2/search/${enc(dest)}.json?key=$key&limit=1&countrySet=VN" +
-            "&language=vi-VN&lat=${loc.latitude}&lon=${loc.longitude}")
+            "&language=vi-VN" + (loc?.let { "&lat=${it.latitude}&lon=${it.longitude}" } ?: ""))
         if (code !in 200..299) throw httpError(code, body, dest)
         val pos = JSONObject(body).optJSONArray("results")?.optJSONObject(0)?.optJSONObject("position")
             ?: throw ApiError(AppConfig.fill("Dạ, {xung} không tìm thấy nơi tên $dest, {goi} nói rõ hơn giúp {xung} nha."))
         val r0 = JSONObject(body).optJSONArray("results")?.optJSONObject(0)
         val label = r0?.optJSONObject("poi")?.optString("name").orEmpty().ifBlank { r0?.optJSONObject("address")?.optString("freeformAddress").orEmpty() }
-        AiLog.add("TomTom", "tìm nơi đến: $dest", "kết quả: $label (${pos.optDouble("lat")}, ${pos.optDouble("lon")})")
+        AiLog.add("TomTom", "tìm “$dest”", "→ $label")
         return doubleArrayOf(pos.getDouble("lat"), pos.getDouble("lon")).also { destCache[dest.lowercase()] = it }
     }
 
@@ -261,7 +285,7 @@ class Traffic(private val app: App) {
             if (code !in 200..299) throw httpError(code, body, dest)
             val t = parse(body, dest, loc) ?: throw ApiError(AppConfig.fill("Dạ, chưa tìm được đường tới $dest ạ."))
             lastTrip = t
-            AiLog.add("TomTom", "tính tuyến có kẹt xe tới $dest", tripDetail(t))
+            AiLog.add("TomTom", "tuyến tới $dest", tripDetail(t))
             t
         } catch (e: ApiError) { throw e } catch (e: Exception) {
             Log.w("Traffic", "fetch", e)
@@ -278,20 +302,20 @@ class Traffic(private val app: App) {
             val a = JSONObject(body).optJSONArray("addresses")?.optJSONObject(0)?.optJSONObject("address") ?: return null
             val road = a.optString("streetName").ifBlank { a.optJSONArray("routeNumbers")?.optString(0).orEmpty() }.ifBlank { return null }
             val city = a.optString("municipality").ifBlank { a.optString("countrySecondarySubdivision") }
-            (roadLabel(road) + (if (city.isNotBlank()) ", $city" else "")).also { AiLog.add("TomTom", "tra tên đường đoạn kẹt", "${p[0]}, ${p[1]} → $it") }
+            (roadLabel(road) + (if (city.isNotBlank()) ", $city" else "")).also { AiLog.add("TomTom", "tên đường đoạn kẹt", "→ $it") }
         }.getOrNull()
     }
 
     private fun tripDetail(t: Trip): String {
         val secs = t.intervals.filter { it.speed != Speed.NORMAL }
-        return "dài ${"%.1f".format(t.totalM / 1000)} km, đi ${(t.durationS / 60).toInt()} phút, không kẹt ${(t.staticS / 60).toInt()} phút, " +
-            "${t.intervals.size} đoạn giao thông" + (if (secs.isEmpty()) "" else ": " + secs.take(6).joinToString("; ") {
+        return "${"%.1f".format(t.totalM / 1000)} km · ${(t.durationS / 60).toInt()} phút (thường ${(t.staticS / 60).toInt()} phút)" +
+            (if (secs.isEmpty()) " · không có đoạn chậm/kẹt" else " · " + secs.take(6).joinToString("; ") {
                 "${if (it.speed == Speed.JAM) "kẹt" else "chậm"} km ${"%.1f".format(it.startM / 1000)}–${"%.1f".format(it.endM / 1000)}"
             })
     }
 
-    private fun verdictDetail(v: TrafficRules.Verdict) = "chậm ${v.delayMin} phút (${v.delayPct}%), ${v.jamsAhead.size} đoạn kẹt sau lọc" +
-        (v.attention?.let { ", đoạn cần chú ý cách ${"%.1f".format(v.attentionDistM / 1000)} km dài ${it.len.toInt()} m" + if (v.attentionHeavy) " (nặng)" else "" } ?: "") +
+    private fun verdictDetail(v: TrafficRules.Verdict) = "chậm ${v.delayMin} phút (${v.delayPct}%) · ${v.jamsAhead.size} đoạn kẹt" +
+        (v.attention?.let { " · gần nhất cách ${"%.1f".format(v.attentionDistM / 1000)} km, dài ${it.len.toInt()} m" + if (v.attentionHeavy) " (nặng)" else "" } ?: "") +
         (if (v.suggestDetour) ", gợi ý đổi đường" else "") + if (v.longTrip) ", chuyến dài" else ""
 
     companion object {

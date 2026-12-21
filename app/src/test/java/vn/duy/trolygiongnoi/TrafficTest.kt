@@ -81,7 +81,20 @@ class TrafficRouteTest {
         assertEquals("traffic_where", Assistant.routeName("khúc nào đang kẹt"))
         assertEquals("traffic_route", Assistant.routeName("kiểm tra đoạn đường đi đến cầu Rồng có kẹt không"))
         assertEquals("traffic", Assistant.routeName("giao thông hôm nay thế nào"))
-        assertEquals("llm", Assistant.routeName("đi từ đà nẵng đến huế mất bao nhiêu km"))
+        assertEquals("route_info", Assistant.routeName("đi từ đà nẵng đến huế mất bao nhiêu km"))
+    }
+
+    @Test fun distanceAndOrigin() {
+        assertEquals("route_info", Assistant.routeName("đoạn đường đi đến chung cư ori garden cách bao xa"))
+        assertEquals("chung cư ori garden", Assistant.destOf("đoạn đường đi đến chung cư ori garden cách bao xa"))
+        assertNull(Assistant.originOf("đoạn đường đi đến chung cư ori garden cách bao xa"))
+        assertEquals("route_info", Assistant.routeName("tới sân bay mất bao lâu"))
+        assertEquals("đà nẵng", Assistant.originOf("đi từ đà nẵng đến huế mất bao nhiêu km"))
+        assertEquals("huế", Assistant.destOf("đi từ đà nẵng đến huế mất bao nhiêu km"))
+        assertNull(Assistant.originOf("từ đây đến cầu Rồng bao xa"))
+        assertEquals("traffic_route", Assistant.routeName("đường từ Hội An đến Đà Nẵng có kẹt không"))
+        assertEquals("Hội An", Assistant.originOf("đường từ Hội An đến Đà Nẵng có kẹt không"))
+        assertNull(Assistant.destOf("đoạn đường đó có kẹt xe không"))
     }
 
     @Test fun roadNames() {

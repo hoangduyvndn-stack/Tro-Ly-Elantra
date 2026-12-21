@@ -89,7 +89,8 @@ class NewsIntentTest {
 class RoutingTest {
     @Test fun routes() {
         val a = Assistant.routeName("ý của tôi hỏi là đi từ đà nẵng đến huế thì mất tầm bao nhiêu km")
-        assertEquals("llm", a)
+        assertEquals("route_info", a) // từ A đến B: tính tuyến giữa A và B (TomTom)
+        assertEquals("huế", Assistant.destOf("ý của tôi hỏi là đi từ đà nẵng đến huế thì mất tầm bao nhiêu km"))
         assertEquals("speed", Assistant.routeName("xe đang chạy bao nhiêu km một giờ"))
         assertEquals("where", Assistant.routeName("anh đang ở đâu"))
         assertEquals("llm", Assistant.routeName("áp suất lốp của xe tôi thì đạt bao nhiêu là đủ"))

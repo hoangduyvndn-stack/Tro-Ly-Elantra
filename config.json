@@ -1,8 +1,8 @@
 {
-  "versionCode": 23,
-  "versionName": "0.19.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.19.0.apk",
-  "notes": "Sửa vị trí sai, hiểu câu hỏi tiếp về kẹt xe, dòng AI đang dùng, nút Lịch sử, nút điều khiển nhỏ hơn, kho tin 50 MB.",
+  "versionCode": 24,
+  "versionName": "0.20.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.20.0.apk",
+  "notes": "Câu hỏi đường đi luôn tính từ chỗ anh đứng (cách bao xa, mất bao lâu, đoạn đường đó có kẹt không); từ A đến B tính giữa A và B; Lịch sử gọn theo từng câu hỏi.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",
