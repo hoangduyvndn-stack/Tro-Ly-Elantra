@@ -92,12 +92,12 @@ object AppConfig {
 
         // ---- Tra cứu ----
         Field("tra_cuu_mang", G_WEB, "Cho phép tra cứu mạng (thời tiết, giao thông, giá cả…)", "true", Type.BOOL),
-        Field("google_maps_key", G_WEB, "Khoá Google Maps (Routes API) để kiểm tra kẹt xe", "", secret = true,
-            help = "Dán khoá API vào đây. Khoá chỉ lưu trong máy, không sao chép đi đâu."),
+        Field("tomtom_key", G_WEB, "Khoá TomTom để kiểm tra kẹt xe", "", secret = true,
+            help = "Lấy miễn phí ở developer.tomtom.com. Khoá chỉ lưu trong máy, không sao chép đi đâu."),
         Field("ket_xe_tu_kiem_tra", G_WEB, "Chuyến dài (trên 50 km): tự kiểm tra kẹt xe định kỳ", "true", Type.BOOL),
         Field("ket_xe_chu_ky", G_WEB, "Chu kỳ tự kiểm tra (phút)", "10", Type.NUMBER),
-        Field("ket_xe_gioi_han", G_WEB, "Giới hạn số lần hỏi Google mỗi tháng", "900", Type.NUMBER,
-            help = "Google miễn phí 1.000 lần mỗi tháng cho loại tra cứu này"),
+        Field("ket_xe_gioi_han", G_WEB, "Giới hạn số lần hỏi TomTom mỗi tháng", "19000", Type.NUMBER,
+            help = "TomTom miễn phí 20.000 lần mỗi tháng"),
         Field("ket_xe_nguong", G_WEB, "Ngưỡng phân loại kẹt xe", TrafficRules.DEFAULT_SPEC, Type.LONG,
             help = "Mỗi dòng: tên = số. Để trống là dùng mặc định."),
         Field("vi_tri_mac_dinh", G_WEB, "Vị trí mặc định khi không có GPS", "", help = "Ví dụ: Đà Nẵng"),

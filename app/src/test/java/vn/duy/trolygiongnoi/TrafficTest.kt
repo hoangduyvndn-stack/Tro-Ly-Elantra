@@ -92,20 +92,23 @@ class TrafficRouteTest {
 @RunWith(RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [33])
 class TrafficParseTest {
-    @Test fun parseRoutesResponse() {
-        // Tuyến thẳng 4 điểm, đoạn giữa kẹt
-        val enc = encode(listOf(16.3196 to 107.7747, 16.3296 to 107.7747, 16.3396 to 107.7747, 16.3496 to 107.7747))
-        val json = """{"routes":[{"distanceMeters":3340,"duration":"900s","staticDuration":"600s",
-            "polyline":{"encodedPolyline":"${enc.replace("\\", "\\\\")}"},
-            "travelAdvisory":{"speedReadingIntervals":[{"endPolylinePointIndex":1,"speed":"NORMAL"},
-              {"startPolylinePointIndex":1,"endPolylinePointIndex":2,"speed":"TRAFFIC_JAM"},
-              {"startPolylinePointIndex":2,"endPolylinePointIndex":3,"speed":"NORMAL"}]},
-            "legs":[{"steps":[{"distanceMeters":1100,"navigationInstruction":{"instructions":"Đi về hướng Bắc trên QL1A"}},
-              {"distanceMeters":2240,"navigationInstruction":{"instructions":"Rẽ phải vào Hùng Vương"}}]}]}]}"""
+    @Test fun parseTomTomResponse() {
+        // Tuyến thẳng 4 điểm (~3,3 km), đoạn giữa kẹt nặng
+        val json = """{"routes":[{"summary":{"lengthInMeters":3340,"travelTimeInSeconds":900,"noTrafficTravelTimeInSeconds":600,"trafficDelayInSeconds":300},
+            "legs":[{"points":[{"latitude":16.3196,"longitude":107.7747},{"latitude":16.3296,"longitude":107.7747},
+              {"latitude":16.3396,"longitude":107.7747},{"latitude":16.3496,"longitude":107.7747}]}],
+            "sections":[{"startPointIndex":0,"endPointIndex":3,"sectionType":"TRAVEL_MODE"},
+              {"startPointIndex":1,"endPointIndex":2,"sectionType":"TRAFFIC","simpleCategory":"JAM","magnitudeOfDelay":3,"delayInSeconds":240},
+              {"startPointIndex":2,"endPointIndex":3,"sectionType":"TRAFFIC","simpleCategory":"JAM","magnitudeOfDelay":1}],
+            "guidance":{"instructions":[{"routeOffsetInMeters":0,"street":"QL1A","message":"Đi về hướng Bắc trên QL1A"},
+              {"routeOffsetInMeters":1100,"street":"Hùng Vương","message":"Rẽ phải vào Hùng Vương"},
+              {"routeOffsetInMeters":3340,"message":"Bạn đã đến nơi"}]}}]}"""
         val loc = Location("t").apply { latitude = 16.3196; longitude = 107.7747 }
         val t = Traffic.parse(json, "Huế", loc)!!
         assertEquals(3340.0, t.totalM, 1.0)
+        assertEquals(600.0, t.staticS, 0.1)
         assertEquals(1, t.intervals.count { it.speed == Speed.JAM })
+        assertEquals(1, t.intervals.count { it.speed == Speed.SLOW })
         val v = TrafficRules.judge(t.totalM, t.durationS, t.staticS, t.intervals)
         assertEquals(Level.HEAVY, v.level) // chậm 50%
         assertEquals(1, v.jamsAhead.size)
