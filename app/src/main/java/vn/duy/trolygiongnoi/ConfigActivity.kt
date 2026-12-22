@@ -21,6 +21,8 @@ import kotlinx.coroutines.cancel
 
 /** Màn hình Cấu hình: các mục thu gọn theo nhóm việc. Lưu là có hiệu lực ngay. */
 class ConfigActivity : Activity() {
+    private companion object { const val REQ_CAR_ART = 41 }
+
 
     private val inputs = linkedMapOf<String, () -> String>()
     private var asrJob: kotlinx.coroutines.Job? = null
@@ -120,6 +122,15 @@ class ConfigActivity : Activity() {
             box.addView(carInfo)
             updateCarInfo()
             box.addView(button("Chọn Bluetooth của xe") { chooseCar() }.withTopMargin())
+            carArtInfo = muted("")
+            box.addView(carArtInfo)
+            updateCarArtInfo()
+            box.addView(button("Chọn ảnh xe hiện trên Android Auto") {
+                runCatching {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), REQ_CAR_ART)
+                }
+            }.withTopMargin())
+            box.addView(button("Dùng lại ảnh mặc định") { CarArt.clearCustom(this); updateCarArtInfo() }.withTopMargin())
             box.addView(button("Cho phép app tự bật lên khi lên xe") {
                 startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName")))
             }.withTopMargin())
@@ -367,6 +378,22 @@ class ConfigActivity : Activity() {
         textSize = 13f
         setTextColor(getColor(R.color.muted))
         setPadding(0, px(4), 0, px(4))
+    }
+
+    private var carArtInfo: TextView? = null
+    private fun updateCarArtInfo() {
+        carArtInfo?.text = if (CarArt.hasCustom(this)) "Ảnh trên Android Auto: ảnh xe anh đã chọn." else "Ảnh trên Android Auto: ảnh mặc định (chữ ELANTRA, viền đỏ N Line)."
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_CAR_ART && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            val ok = CarArt.saveCustom(this, uri)
+            updateCarArtInfo()
+            if (!ok) carArtInfo?.text = "Không đọc được ảnh này, anh chọn ảnh khác nhé."
+        }
     }
 
     private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
