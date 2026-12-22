@@ -163,8 +163,9 @@ object NewsTags {
      * bỏ loại lớn (giữ ý/tên riêng), rồi chỉ giữ loại lớn.
      */
     fun match(q: Query, pool: List<Article>): Match {
+        // Bài đã đọc vẫn tìm được nhưng xếp sau cùng
         fun run(x: Query) = pool.filter { a -> x.cats.all { catOk(a, it) } && x.concepts.all { conceptOk(a, it) } && wordsOk(a, x.words) }
-            .sortedByDescending { it.time }
+            .sortedWith(compareBy<Article> { ReadTracker.isRead(it.link) }.thenByDescending { it.time })
         if (q.isEmpty) return Match(emptyList(), true, q)
         val exact = run(q)
         if (exact.isNotEmpty()) return Match(exact, true, q)
@@ -178,19 +179,37 @@ object NewsTags {
     }
 }
 
-/** Nhớ bài nào anh đã nghe tới đâu (phần trăm số câu), để "mới nhất" không lặp bài đã nghe quá nửa. */
+/**
+ * Nhớ bài nào anh đã nghe tới đâu, để "mới nhất" không lặp bài đã nghe.
+ * Một bài tính là đã đọc khi:
+ *  - đọc xong, hoặc
+ *  - "đọc xong nhưng ngắt quãng": thời gian đã đọc quá 50% thời gian dự kiến rồi bị ngắt
+ *    (khởi động lại, gọi Elantra cắt ngang, bấm sang bài khác).
+ * Thời gian dự kiến = số chữ / tốc độ đọc thật của giọng đọc (đo dần qua từng câu, không cần AI).
+ */
 object ReadTracker : Speaker.Listener {
+    const val READ_TAG = "đã đọc"
     private var sp: SharedPreferences? = null
     private val progress = ConcurrentHashMap<String, Float>()
     @Volatile private var link: String? = null
     @Volatile private var parts: List<String> = emptyList()
     @Volatile private var best = 0
+    /** Thời gian dự kiến đọc phần đang theo dõi, và thời gian đã đọc thật (mili giây). */
+    @Volatile var expectedMs = 0L; private set
+    @Volatile var playedMs = 0L; private set
+    private var tick = 0L
+    private var tickChars = 0
+    /** Tốc độ đọc đo được: số chữ mỗi giây ở tốc độ giọng 1.0. */
+    @Volatile private var cps = DEFAULT_CPS
+    private var rate: () -> Float = { 1f }
     /** Bài đang/vừa đọc (cho "đọc hết bài", "đọc nhầm rồi"). */
     @Volatile var current: Article? = null; private set
 
-    fun init(ctx: Context, speaker: Speaker) {
+    fun init(ctx: Context, speaker: Speaker, speechRate: () -> Float = { 1f }) {
         val p = ctx.getSharedPreferences("read_progress", Context.MODE_PRIVATE)
         sp = p
+        rate = speechRate
+        cps = p.getFloat("cps", DEFAULT_CPS).takeIf { it in 5f..40f } ?: DEFAULT_CPS
         runCatching {
             val o = JSONObject(p.getString("m", "{}")!!)
             o.keys().forEach { k -> progress[k] = o.optDouble(k).toFloat() }
@@ -198,32 +217,70 @@ object ReadTracker : Speaker.Listener {
         speaker.observers += this
     }
 
-    /** Bắt đầu theo dõi: [text] là phần nội dung bài sẽ được đọc (tóm tắt hoặc toàn bài). */
+    /** Thời gian dự kiến (giây) để đọc [text] ở tốc độ giọng hiện tại. */
+    fun estimateSec(text: String): Int = (text.length / (cps * rate().coerceIn(0.3f, 3f))).toInt()
+
+    /** Bắt đầu theo dõi: [text] là phần nội dung bài sẽ được đọc (tóm tắt hoặc toàn bài). Bài trước bị thay = bị ngắt. */
     fun arm(a: Article, text: String) {
+        stopClock()
         current = a
         link = a.link
         parts = Speaker.splitSentences(text)
         best = 0
+        playedMs = 0
+        expectedMs = estimateSec(text) * 1000L
     }
 
-    /** Gọi khi một bài vừa được nghe quá nửa (Android Auto gỡ bài đó khỏi danh sách). */
+    /** Gọi khi một bài vừa thành "đã đọc" (Android Auto gỡ bài đó khỏi danh sách, kho tin gắn thẻ "đã đọc"). */
     val readListeners = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
 
     fun fraction(link: String) = progress[link] ?: 0f
     fun isRead(link: String) = fraction(link) >= 0.5f
 
-    override fun onStateChanged(state: Speaker.State) {}
+    /** Dừng đọc (huỷ, tạm dừng, đọc xong, bị ngắt): cộng nốt thời gian câu đang đọc. */
+    override fun onStateChanged(state: Speaker.State) {
+        if (state != Speaker.State.PLAYING) stopClock()
+    }
+
+    private fun stopClock() {
+        if (tick > 0) {
+            playedMs += (System.currentTimeMillis() - tick).coerceAtMost(MAX_SENTENCE_MS)
+            tick = 0
+            check()
+        }
+    }
 
     override fun onSentence(index: Int, text: String) {
-        val l = link ?: return
+        link ?: return
+        val now = System.currentTimeMillis()
+        if (tick > 0) {
+            val d = now - tick
+            playedMs += d.coerceAtMost(MAX_SENTENCE_MS)
+            // học tốc độ đọc thật của giọng (bỏ câu quá ngắn hay bị tạm dừng giữa chừng)
+            if (tickChars >= 40 && d in 1500..MAX_SENTENCE_MS) {
+                val c = tickChars / (d / 1000f) * rate().coerceIn(0.3f, 3f)
+                if (c in 5f..40f) { cps = cps * 0.9f + c * 0.1f; sp?.edit()?.putFloat("cps", cps)?.apply() }
+            }
+            tick = 0
+        }
         val ps = parts
         val i = ps.indexOf(text)
-        if (i < 0 || ps.isEmpty()) return
-        if (i + 1 <= best) return
-        best = i + 1
-        val frac = best.toFloat() / ps.size
+        if (i < 0 || ps.isEmpty()) { check(); return } // câu không thuộc bài (lời giới thiệu, tiêu đề)
+        tick = now; tickChars = text.length
+        if (i + 1 > best) best = i + 1
+        check()
+    }
+
+    /** Đọc tới câu cuối, hoặc đã đọc quá nửa thời gian dự kiến: tính là đã đọc. */
+    private fun check() {
+        val l = link ?: return
+        val ps = parts
+        if (ps.isEmpty()) return
+        val bySentence = best.toFloat() / ps.size
+        val byTime = if (expectedMs > 0) playedMs.toFloat() / expectedMs else 0f
+        val frac = maxOf(bySentence, byTime.coerceAtMost(1f))
         val before = progress[l] ?: 0f
-        if (frac > before) {
+        if (frac > before + 0.01f || (frac >= 0.5f && before < 0.5f)) {
             progress[l] = frac; save()
             if (before < 0.5f && frac >= 0.5f) readListeners.forEach { runCatching { it(l) } }
         }
@@ -236,6 +293,9 @@ object ReadTracker : Speaker.Listener {
         progress.forEach { (k, v) -> o.put(k, v.toDouble()) }
         p.edit().putString("m", o.toString()).apply()
     }
+
+    private const val DEFAULT_CPS = 14f
+    private const val MAX_SENTENCE_MS = 30_000L
 }
 
 /** Nội dung sẽ đọc của một bài: tóm tắt 3 câu (mặc định) hoặc toàn bài. */
@@ -310,7 +370,8 @@ class NewsTagger(private val app: App) {
 
     /** Tóm tắt 3 câu cho các bài vừa đọc tiêu đề (để khi anh chọn bài thì có sẵn). */
     suspend fun digest(list: List<Article>) {
-        if (!Reading.summaryFirst() || app.fast.state.value !is LlmManager.State.Ready) return
+        // E2B chỉ gắn chủ đề; tóm tắt sẵn nhờ Gemini (không có Gemini thì đọc 3 câu đầu bài, không bắt E4B làm nền khi đang lái)
+        if (!Reading.summaryFirst() || !app.gemini.usable) return
         for (a in list) {
             val cur = app.news.articles.firstOrNull { it.link == a.link } ?: continue
             if (cur.digest.isNotBlank()) continue
@@ -318,12 +379,12 @@ class NewsTagger(private val app: App) {
             if (body.length < 400) continue // bài ngắn: đọc luôn cả bài
             val t0 = System.currentTimeMillis()
             val out = runCatching {
-                app.fast.oneShot(DIGEST_SYSTEM, "Tiêu đề: ${cur.title}\nNội dung: ${body.take(3000)}", maxTokens = 220, background = true)
+                app.gemini.oneShot(DIGEST_SYSTEM, "Tiêu đề: ${cur.title}\nNội dung: ${body.take(3000)}", 220, 8000)
             }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; return }
             val clean = Assistant.sanitize(out).replace(Regex("\\s+"), " ").trim()
             if (clean.length < 60 || clean.length > 900) continue
             app.news.patch(mapOf(cur.link to { x: Article -> x.copy(digest = clean) }))
-            AiLog.add(AiStatus.nameOf(app, app.fast), "tóm tắt sẵn 1 bài", "%.1f giây: ".format((System.currentTimeMillis() - t0) / 1000.0) + cur.title.take(50))
+            AiLog.add("Gemini", "tóm tắt sẵn 1 bài", "%.1f giây: ".format((System.currentTimeMillis() - t0) / 1000.0) + cur.title.take(50))
         }
     }
 

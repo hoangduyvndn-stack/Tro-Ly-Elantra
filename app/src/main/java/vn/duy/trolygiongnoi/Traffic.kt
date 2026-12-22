@@ -23,8 +23,8 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Kiểm tra kẹt xe bằng TomTom (Routing API có các đoạn kẹt trên tuyến, Search tìm nơi đến, Reverse Geocoding tra tên đường).
- * Google Maps Platform không cho bật thanh toán ở Việt Nam nên dùng TomTom: miễn phí 20.000 lần mỗi tháng, không cần thẻ.
+ * Kiểm tra kẹt xe bằng Vietmap (Route v4 có mức kẹt từng đoạn, Search v4 + Place v4 tìm nơi đến, Reverse v4 tra tên đường).
+ * Bản đồ Việt Nam, khoá lấy ở maps.vietmap.vn.
  */
 class Traffic(private val app: App) {
 
@@ -43,14 +43,16 @@ class Traffic(private val app: App) {
         val steps: List<Step>,
         val at: Long,
         val origin: Location,
+        /** Vietmap có trả mức kẹt xe cho tuyến này không. */
+        val hasTraffic: Boolean = true,
     )
 
     @Volatile var lastTrip: Trip? = null; private set
     private var monitor: Job? = null
     private val tools by lazy { WebTools(app) }
-    private val sp = app.getSharedPreferences("traffic_tomtom", Context.MODE_PRIVATE)
+    private val sp = app.getSharedPreferences("traffic_vietmap", Context.MODE_PRIVATE)
 
-    val hasKey get() = AppConfig.raw("tomtom_key").isNotBlank()
+    val hasKey get() = AppConfig.raw("vietmap_key").isNotBlank()
     private val spec get() = TrafficRules.spec(AppConfig.raw("ket_xe_nguong"))
 
     // ---------------- Câu hỏi của anh ----------------
@@ -94,11 +96,14 @@ class Traffic(private val app: App) {
         return note + when (ask) {
             Ask.DISTANCE -> describeDistance(trip, v, from)
             Ask.BEST -> describeBest(trips, at)
-            else -> describe(trip, v)
+            // Không có dữ liệu kẹt xe thì nói thật, không bảo là "thông thoáng"
+            else -> if (!trip.hasTraffic) AppConfig.fill("Dạ, tới ${trip.dest} khoảng ${TrafficRules.distText(trip.totalM)}, " +
+                "chừng ${TrafficRules.minText(maxOf(1, (trip.staticS / 60).toInt()))} nếu đường thông. Vietmap chưa có dữ liệu kẹt xe trên tuyến này ạ.")
+                else describe(trip, v)
         }
     }
 
-    /** "Tuyến đường nào hợp lý nhất": so các tuyến TomTom đưa ra (đã tính kẹt xe), nói tuyến nhanh nhất đi qua đường nào. */
+    /** "Tuyến đường nào hợp lý nhất": so các tuyến Vietmap đưa ra (tính cả các đoạn kẹt), nói tuyến nhanh nhất đi qua đường nào. */
     private fun describeBest(trips: List<Trip>, at: Location): String {
         val ranked = trips.sortedBy { it.durationS }
         val best = ranked.first()
@@ -166,7 +171,7 @@ class Traffic(private val app: App) {
         val (trip, loc) = fresh() ?: return noTrip()
         val v = judge(trip, loc)
         if (v.jamsAhead.isEmpty()) return AppConfig.fill("Dạ, đường tới ${trip.dest} hiện không có đoạn kẹt nào đáng kể ạ.")
-        // Tên đường: lấy từ chỉ dẫn từng chặng; thiếu thì hỏi TomTom địa chỉ ở giữa đoạn kẹt (tối đa 2 lần)
+        // Tên đường: lấy từ chỉ dẫn từng chặng; thiếu thì hỏi Vietmap địa chỉ ở giữa đoạn kẹt (tối đa 2 lần)
         val named = v.jamsAhead.sortedByDescending { it.len }.take(4).mapIndexed { i, j ->
             val name = (if (i < 2) reverseName(pointAt(trip, j.midM)) else null) ?: roadAt(trip, j)
             j to name
@@ -271,20 +276,21 @@ class Traffic(private val app: App) {
         repeat(24) { if (app.speaker.state == Speaker.State.IDLE) { app.speaker.say(text); return }; delay(5_000) }
     }
 
-    // ---------------- Gọi TomTom ----------------
+    // ---------------- Gọi Vietmap ----------------
 
     private fun countCall(): Boolean {
         val month = java.text.SimpleDateFormat("yyyyMM", java.util.Locale.US).format(java.util.Date())
         val key = "calls_$month"
         val n = sp.getInt(key, 0)
-        if (n >= AppConfig.int("ket_xe_gioi_han", 19000)) return false
+        val limit = AppConfig.int("ket_xe_gioi_han", 0)
+        if (limit in 1..n) return false
         sp.edit().putInt(key, n + 1).apply()
         return true
     }
 
     fun callsThisMonth(): Int = sp.getInt("calls_" + java.text.SimpleDateFormat("yyyyMM", java.util.Locale.US).format(java.util.Date()), 0)
 
-    private val key get() = AppConfig.raw("tomtom_key").trim()
+    private val key get() = AppConfig.raw("vietmap_key").trim()
     /** Toạ độ nơi đến đã tìm, để kiểm tra lại không phải tìm lại. */
     private val destCache = java.util.concurrent.ConcurrentHashMap<String, DoubleArray>()
 
@@ -302,61 +308,82 @@ class Traffic(private val app: App) {
 
     private fun httpError(code: Int, body: String, dest: String): ApiError {
         Log.w("Traffic", "HTTP $code ${body.take(300)}")
-        AiLog.add("TomTom", "lỗi HTTP $code", body.take(300))
+        AiLog.add("Vietmap", "lỗi HTTP $code", body.take(300))
         return ApiError(when (code) {
             400 -> AppConfig.fill("Dạ, chưa tìm được đường tới $dest, {goi} nói rõ tên nơi đến giúp {xung} nha.")
-            401, 403 -> AppConfig.fill("Dạ, TomTom từ chối khoá API. {goi} kiểm tra lại khoá TomTom trong Cấu hình giúp {xung} nha.")
-            429 -> AppConfig.fill("Dạ, TomTom đang giới hạn số lần hỏi, {goi} thử lại sau chút nha.")
+            401, 403 -> AppConfig.fill("Dạ, Vietmap từ chối khoá API. {goi} kiểm tra lại khoá Vietmap trong Cấu hình giúp {xung} nha.")
+            429 -> AppConfig.fill("Dạ, Vietmap đang giới hạn số lần hỏi, {goi} thử lại sau chút nha.")
             else -> AppConfig.fill("Dạ, chưa kiểm tra được đường lúc này (lỗi $code) ạ.")
         })
     }
 
-    /** Tìm toạ độ nơi đến bằng TomTom Search, ưu tiên gần vị trí hiện tại, trong Việt Nam. */
+    /** Vietmap trả lỗi trong JSON (code khác OK, vd. OVER_DAILY_LIMIT) dù HTTP 200. */
+    private fun apiCode(body: String): String? = runCatching {
+        val t = body.trimStart()
+        if (!t.startsWith("{")) return null
+        val o = JSONObject(t)
+        o.optString("code").takeIf { it.isNotBlank() && !it.equals("OK", true) }
+    }.getOrNull()
+
+    private fun codeError(code: String, body: String, dest: String): ApiError {
+        AiLog.add("Vietmap", "lỗi $code", body.take(300))
+        return ApiError(when (code.uppercase()) {
+            "OVER_DAILY_LIMIT" -> AppConfig.fill("Dạ, hôm nay khoá Vietmap đã hết lượt hỏi, mai {xung} kiểm tra lại được ạ.")
+            "ZERO_RESULTS", "NOT_FOUND" -> AppConfig.fill("Dạ, chưa tìm được đường tới $dest ạ.")
+            else -> AppConfig.fill("Dạ, Vietmap báo lỗi ($code) nên {xung} chưa kiểm tra được đường ạ.")
+        })
+    }
+
     /**
-     * Tìm nơi đến. TomTom tìm mờ và ưu tiên chỗ gần, nên hay trả về chỗ gần mà sai tên ("ori garden" → "English Garden").
-     * Vì vậy lấy 10 kết quả và chỉ nhận kết quả có ĐỦ các chữ chính trong tên (bỏ chữ chung như "chung cư", "khu").
-     * TomTom không có thì hỏi bản đồ của điện thoại (Geocoder). Vẫn không có thì hỏi lại anh, không đoán bừa.
+     * Tìm nơi đến bằng Vietmap Search v4 (ưu tiên gần chỗ anh), rồi Place v4 lấy toạ độ.
+     * Chỉ nhận kết quả có ĐỦ các chữ chính trong tên (bỏ chữ chung như "chung cư", "khu"), để không chọn nhầm chỗ gần mà sai tên.
+     * Vietmap không có thì hỏi bản đồ của điện thoại (Geocoder). Vẫn không có thì hỏi lại anh, không đoán bừa.
      */
     class PlaceNotFound(msg: String) : ApiError(msg)
 
     private fun findPlace(dest: String, loc: Location?, nameKey: String = dest): DoubleArray {
         destCache[dest.lowercase()]?.let { return it }
-        if (!countCall()) throw ApiError(AppConfig.fill("Dạ, tháng này đã dùng hết số lần kiểm tra kẹt xe {goi} đặt trong Cấu hình ạ."))
-        val (code, body) = get("https://api.tomtom.com/search/2/search/${enc(dest)}.json?key=$key&limit=10&typeahead=false&countrySet=VN" +
-            "&language=vi-VN" + (loc?.let { "&lat=${it.latitude}&lon=${it.longitude}" } ?: ""))
+        if (!countCall()) throw ApiError(AppConfig.fill("Dạ, tháng này đã dùng hết số lần kiểm tra đường {goi} đặt trong Cấu hình ạ."))
+        val (code, body) = get("https://maps.vietmap.vn/api/search/v4?apikey=${enc(key)}&text=${enc(dest)}&display_type=5" +
+            (loc?.let { "&focus=${it.latitude},${it.longitude}" } ?: ""))
         if (code !in 200..299) throw httpError(code, body, dest)
-        val arr = JSONObject(body).optJSONArray("results") ?: JSONArray()
-        val cands = (0 until arr.length()).mapNotNull { i ->
-            val r = arr.optJSONObject(i) ?: return@mapNotNull null
-            val pos = r.optJSONObject("position") ?: return@mapNotNull null
-            val name = r.optJSONObject("poi")?.optString("name").orEmpty()
-            val addr = r.optJSONObject("address")?.optString("freeformAddress").orEmpty()
-            Triple(name.ifBlank { addr }, "$name $addr", doubleArrayOf(pos.getDouble("lat"), pos.getDouble("lon")))
-        }
+        apiCode(body)?.let { if (!it.equals("ZERO_RESULTS", true)) throw codeError(it, body, dest) }
+        val cands = parseSearch(body)
         val here = loc?.let { doubleArrayOf(it.latitude, it.longitude) }
-        fun km(p: DoubleArray) = here?.let { "%.1f km".format(haversine(it, p) / 1000) } ?: "?"
-        val good = cands.firstOrNull { nameMatches(nameKey, it.second) }
-        val tried = cands.take(3).joinToString(", ") { "${it.first} (${km(it.third)})" }.ifBlank { "không có kết quả" }
+        fun km(c: Place) = c.km?.let { "%.1f km".format(it) } ?: c.latLng?.let { p -> here?.let { "%.1f km".format(haversine(it, p) / 1000) } } ?: "?"
+        val good = cands.firstOrNull { nameMatches(nameKey, "${it.name} ${it.address}") }
+        val tried = cands.take(3).joinToString(", ") { "${it.label} (${km(it)})" }.ifBlank { "không có kết quả" }
         if (good != null) {
-            AiLog.add("TomTom", "tìm “$dest”", "→ ${good.first}, cách ${km(good.third)}" + if (good !== cands.first()) "; bỏ kết quả gần mà sai tên: ${cands.first().first}" else "")
-            return good.third.also { destCache[dest.lowercase()] = it }
+            val p = good.latLng ?: placeLatLng(good.refId)
+            if (p != null) {
+                AiLog.add("Vietmap", "tìm “$dest”", "→ ${good.label}, cách ${km(good)}" + if (good !== cands.first()) "; bỏ kết quả gần mà sai tên: ${cands.first().label}" else "")
+                return p.also { destCache[dest.lowercase()] = it }
+            }
         }
-        // TomTom không có đúng tên: thử bản đồ của điện thoại
+        // Vietmap không có đúng tên: thử bản đồ của điện thoại
         val geo = geocode(dest, here, nameKey)
         if (geo.found != null) {
             val (label, p, exact) = geo.found
-            AiLog.add("Bản đồ máy", "tìm “$dest”", "→ $label, cách ${km(p)}" + (if (!exact) " (khớp theo khu vực, không đúng tên)" else "") + "; TomTom chỉ có: $tried")
+            AiLog.add("Bản đồ máy", "tìm “$dest”", "→ $label" + (if (!exact) " (khớp theo khu vực, không đúng tên)" else "") + "; Vietmap chỉ có: $tried")
             if (!exact) placeNote = AppConfig.fill("Dạ, {xung} chưa có đúng vị trí $nameKey, bản đồ chỉ tới ${shortAddr(label)}, {xung} tính tới đó nha.")
             return p.also { destCache[dest.lowercase()] = it }
         }
-        AiLog.add("TomTom", "không tìm thấy đúng tên “$dest”", "chỉ có: $tried; bản đồ máy: ${geo.tried}")
+        AiLog.add("Vietmap", "không tìm thấy đúng tên “$dest”", "chỉ có: $tried; bản đồ máy: ${geo.tried}")
         throw PlaceNotFound(AppConfig.fill("Dạ, {xung} chưa tìm thấy chỗ nào đúng tên $nameKey. {goi} nói thêm tên đường hoặc phường giúp {xung} nha."))
+    }
+
+    /** Place v4: toạ độ của một kết quả tìm kiếm. */
+    private fun placeLatLng(refId: String): DoubleArray? {
+        if (refId.isBlank() || !countCall()) return null
+        val (code, body) = get("https://maps.vietmap.vn/api/place/v4?apikey=${enc(key)}&refid=${enc(refId)}")
+        if (code !in 200..299) { AiLog.add("Vietmap", "lỗi lấy toạ độ HTTP $code", body.take(200)); return null }
+        return parsePlace(body)
     }
 
     data class GeoResult(val found: Triple<String, DoubleArray, Boolean>?, val tried: String)
 
     /**
-     * Hỏi Geocoder của điện thoại (dữ liệu bản đồ trên máy, không tốn lượt TomTom).
+     * Hỏi Geocoder của điện thoại (dữ liệu bản đồ trên máy, không tốn lượt Vietmap).
      * Ưu tiên kết quả đúng tên; nếu anh có nói phường/quận thì nhận kết quả nằm đúng khu vực đó (báo rõ là gần đúng).
      */
     private fun geocode(dest: String, here: DoubleArray?, nameKey: String): GeoResult = runCatching {
@@ -383,21 +410,22 @@ class Traffic(private val app: App) {
     private suspend fun fetch(loc: Location, dest: String): Trip = fetch(loc, dest, dest, false).first()
 
     private suspend fun fetch(loc: Location, dest: String, search: String, alternatives: Boolean): List<Trip> = withContext(Dispatchers.IO) {
-        if (key.isBlank()) throw ApiError(AppConfig.fill("Dạ, {goi} chưa nhập khoá TomTom trong Cấu hình, mục Tra cứu mạng ạ."))
+        if (key.isBlank()) throw ApiError(AppConfig.fill("Dạ, {goi} chưa nhập khoá Vietmap trong Cấu hình, mục Tra cứu mạng ạ."))
         try {
             val to = findPlace(search, loc, nameKey = dest)
-            if (!countCall()) throw ApiError(AppConfig.fill("Dạ, tháng này đã dùng hết số lần kiểm tra kẹt xe {goi} đặt trong Cấu hình ạ."))
-            val heading = if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 3) "&vehicleHeading=${loc.bearing.toInt()}" else ""
-            val url = "https://api.tomtom.com/routing/1/calculateRoute/${loc.latitude},${loc.longitude}:${to[0]},${to[1]}/json?key=$key" +
-                "&traffic=true&sectionType=traffic&computeTravelTimeFor=all&routeType=fastest&travelMode=car" +
-                "&instructionsType=text&language=vi-VN$heading" + if (alternatives) "&maxAlternatives=2" else ""
+            if (!countCall()) throw ApiError(AppConfig.fill("Dạ, tháng này đã dùng hết số lần kiểm tra đường {goi} đặt trong Cấu hình ạ."))
+            val heading = if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 3) "&heading=${loc.bearing.toInt()}" else ""
+            val url = "https://maps.vietmap.vn/api/route/v4?apikey=${enc(key)}&point=${loc.latitude},${loc.longitude}&point=${to[0]},${to[1]}" +
+                "&vehicle=car&points_encoded=true&annotations=congestion,congestion_distance$heading" + if (alternatives) "&alternative=true" else ""
             val (code, body) = get(url)
             if (code !in 200..299) throw httpError(code, body, dest)
-            val n = JSONObject(body).optJSONArray("routes")?.length() ?: 0
+            apiCode(body)?.let { throw codeError(it, body, dest) }
+            val n = JSONObject(body).optJSONArray("paths")?.length() ?: 0
             val ts = (0 until maxOf(1, n)).mapNotNull { parse(body, dest, loc, it) }
             val t = ts.firstOrNull() ?: throw ApiError(AppConfig.fill("Dạ, chưa tìm được đường tới $dest ạ."))
             lastTrip = t
-            AiLog.add("TomTom", "tuyến tới $dest", tripDetail(t) + if (ts.size > 1) "; thêm ${ts.size - 1} tuyến khác" else "")
+            AiLog.add("Vietmap", "tuyến tới $dest", tripDetail(t) + (if (ts.size > 1) "; thêm ${ts.size - 1} tuyến khác" else "") +
+                "; mức kẹt gốc: " + (JSONObject(body).optJSONArray("paths")?.optJSONObject(0)?.optJSONObject("annotations")?.toString()?.take(300) ?: "không có"))
             ts
         } catch (e: ApiError) { throw e } catch (e: Exception) {
             Log.w("Traffic", "fetch", e)
@@ -409,19 +437,16 @@ class Traffic(private val app: App) {
         p ?: return null
         if (key.isBlank() || !countCall()) return null
         return runCatching {
-            val (code, body) = get("https://api.tomtom.com/search/2/reverseGeocode/${p[0]},${p[1]}.json?key=$key&language=vi-VN&returnRoadUse=true")
+            val (code, body) = get("https://maps.vietmap.vn/api/reverse/v4?apikey=${enc(key)}&lat=${p[0]}&lng=${p[1]}&display_type=5")
             if (code !in 200..299) return null
-            val a = JSONObject(body).optJSONArray("addresses")?.optJSONObject(0)?.optJSONObject("address") ?: return null
-            val road = a.optString("streetName").ifBlank { a.optJSONArray("routeNumbers")?.optString(0).orEmpty() }.ifBlank { return null }
-            val city = a.optString("municipality").ifBlank { a.optString("countrySecondarySubdivision") }
-            (roadLabel(road) + (if (city.isNotBlank()) ", $city" else "")).also { AiLog.add("TomTom", "tên đường đoạn kẹt", "→ $it") }
+            parseReverse(body)?.also { AiLog.add("Vietmap", "tên đường đoạn kẹt", "→ $it") }
         }.getOrNull()
     }
 
     private fun tripDetail(t: Trip): String {
         val secs = t.intervals.filter { it.speed != Speed.NORMAL }
-        return "${"%.1f".format(t.totalM / 1000)} km · ${(t.durationS / 60).toInt()} phút (thường ${(t.staticS / 60).toInt()} phút)" +
-            (if (secs.isEmpty()) " · không có đoạn chậm/kẹt" else " · " + secs.take(6).joinToString("; ") {
+        return "${"%.1f".format(t.totalM / 1000)} km · ${(t.durationS / 60).toInt()} phút (đường thông ${(t.staticS / 60).toInt()} phút)" +
+            (if (!t.hasTraffic) " · Vietmap không có dữ liệu kẹt xe" else if (secs.isEmpty()) " · không có đoạn chậm/kẹt" else " · " + secs.take(6).joinToString("; ") {
                 "${if (it.speed == Speed.JAM) "kẹt" else "chậm"} km ${"%.1f".format(it.startM / 1000)}–${"%.1f".format(it.endM / 1000)}"
             })
     }
@@ -500,63 +525,133 @@ class Traffic(private val app: App) {
             return 2 * r * atan2(sqrt(h), sqrt(1 - h))
         }
 
+        /** Một kết quả tìm kiếm của Vietmap. */
+        data class Place(val refId: String, val name: String, val address: String, val km: Double?, val latLng: DoubleArray?) {
+            val label get() = listOf(name, address).filter { it.isNotBlank() }.distinct().joinToString(", ")
+        }
+
+        private fun latLngOf(o: JSONObject?): DoubleArray? {
+            o ?: return null
+            val lat = o.optDouble("lat", Double.NaN).takeIf { !it.isNaN() } ?: o.optDouble("latitude", Double.NaN)
+            val lng = o.optDouble("lng", Double.NaN).takeIf { !it.isNaN() } ?: o.optDouble("lon", Double.NaN).takeIf { !it.isNaN() } ?: o.optDouble("longitude", Double.NaN)
+            return if (lat.isNaN() || lng.isNaN() || (lat == 0.0 && lng == 0.0)) null else doubleArrayOf(lat, lng)
+        }
+
+        private fun arrayIn(body: String): JSONArray? {
+            val t = body.trimStart()
+            return if (t.startsWith("[")) JSONArray(t) else JSONObject(t).let { it.optJSONArray("data") ?: it.optJSONArray("results") }
+        }
+
+        /** Search / Autocomplete v4 → các kết quả (toạ độ lấy từ entry_points nếu có, không thì phải hỏi Place v4). */
+        internal fun parseSearch(body: String): List<Place> = runCatching {
+            val arr = arrayIn(body) ?: return emptyList()
+            (0 until arr.length()).mapNotNull { i ->
+                val r = arr.optJSONObject(i) ?: return@mapNotNull null
+                val name = r.optString("name")
+                val addr = r.optString("address").ifBlank { r.optString("display") }
+                val ll = latLngOf(r) ?: r.optJSONArray("entry_points")?.optJSONObject(0)?.let { latLngOf(it) }
+                Place(r.optString("ref_id"), name, addr, r.optDouble("distance", Double.NaN).takeIf { !it.isNaN() }, ll)
+            }
+        }.getOrDefault(emptyList())
+
+        internal fun parsePlace(body: String): DoubleArray? = runCatching {
+            val t = body.trimStart()
+            val o = if (t.startsWith("[")) JSONArray(t).optJSONObject(0) else JSONObject(t).let { it.optJSONObject("data") ?: it }
+            latLngOf(o)
+        }.getOrNull()
+
+        internal fun parseReverse(body: String): String? = runCatching {
+            val r = arrayIn(body)?.optJSONObject(0) ?: return null
+            val name = r.optString("name").ifBlank { r.optString("address").substringBefore(',') }.trim().ifBlank { return null }
+            val road = roadLabel(name.replace(Regex("^\\d+[A-Za-z/]*\\s+"), "")) // bỏ số nhà
+            val area = r.optString("address").split(',').map { it.trim() }.filter { it.isNotBlank() }.drop(1).firstOrNull().orEmpty()
+            road + if (area.isNotBlank() && !road.contains(area)) ", $area" else ""
+        }.getOrNull()
+
+        /** Tốc độ trung bình (km/h) của từng mức kẹt theo tài liệu Vietmap, để ước lượng thời gian chậm thêm. */
+        private val BAND_KMH = mapOf("moderate" to 30.0, "heavy" to 15.0, "severe" to 7.0)
+
         /**
-         * Đọc trả lời của TomTom calculateRoute thành chuyến đi (tách ra để kiểm thử).
-         * Đoạn TRAFFIC: kẹt (JAM mức 2–4, đường cấm) tính là kẹt; mức nhẹ và loại khác tính là đông/chậm.
+         * Mức kẹt Vietmap trả về (annotations.congestion) thành từng đoạn trên tuyến [a, b) theo chỉ số điểm.
+         * Tài liệu chưa nói rõ dạng nên nhận cả ba kiểu: mảng chữ theo từng đoạn giữa hai điểm, [từ, tới, mức], hoặc đối tượng.
+         */
+        internal fun congestionSegments(arr: JSONArray?, nPoints: Int): List<Triple<Int, Int, String>> {
+            arr ?: return emptyList()
+            val out = mutableListOf<Triple<Int, Int, String>>()
+            val n = arr.length()
+            if (n == 0) return out
+            val first = arr.opt(0)
+            if (first is String) {
+                // mảng chữ: phần tử thứ i là đoạn i → i+1 (khác số đoạn thì chia theo tỉ lệ)
+                val segs = (nPoints - 1).coerceAtLeast(1)
+                for (i in 0 until n) {
+                    val a = (i.toLong() * segs / n).toInt(); val b = ((i + 1).toLong() * segs / n).toInt().coerceAtLeast(a + 1)
+                    out += Triple(a, b.coerceAtMost(nPoints - 1), arr.optString(i).lowercase())
+                }
+            } else for (i in 0 until n) {
+                val x = arr.opt(i)
+                when (x) {
+                    is JSONArray -> if (x.length() >= 3) out += Triple(x.optInt(0), x.optInt(1), x.optString(2).lowercase())
+                    is JSONObject -> {
+                        val iv = x.optJSONArray("interval")
+                        val a = iv?.optInt(0) ?: x.optInt("from", x.optInt("start", x.optInt("first", -1)))
+                        val b = iv?.optInt(1) ?: x.optInt("to", x.optInt("end", x.optInt("last", -1)))
+                        val lv = listOf("value", "level", "congestion", "name", "type").map { x.optString(it) }.firstOrNull { it.isNotBlank() }.orEmpty()
+                        if (a >= 0 && b > a) out += Triple(a, b, lv.lowercase())
+                    }
+                }
+            }
+            return out.map { (a, b, l) -> Triple(a.coerceIn(0, nPoints - 1), b.coerceIn(0, nPoints - 1), l) }.filter { it.second > it.first }
+        }
+
+        /**
+         * Đọc trả lời của Vietmap Route v4 thành chuyến đi (tách ra để kiểm thử).
+         * Thời gian Vietmap là lúc đường thông; đoạn "moderate" tính là chậm, "heavy"/"severe" là kẹt,
+         * thời gian chậm thêm ước theo tốc độ trung bình của từng mức kẹt.
          */
         internal fun parse(json: String, dest: String, origin: Location, index: Int = 0): Trip? {
-            val r = JSONObject(json).optJSONArray("routes")?.optJSONObject(index) ?: return null
-            val pts = ArrayList<DoubleArray>()
-            val legs = r.optJSONArray("legs")
-            if (legs != null) for (l in 0 until legs.length()) {
-                val p = legs.getJSONObject(l).optJSONArray("points") ?: continue
-                for (i in 0 until p.length()) {
-                    val o = p.getJSONObject(i)
-                    val pt = doubleArrayOf(o.getDouble("latitude"), o.getDouble("longitude"))
-                    pts += pt
-                }
+            val r = JSONObject(json).optJSONArray("paths")?.optJSONObject(index) ?: return null
+            val pts: List<DoubleArray> = when (val p = r.opt("points")) {
+                is String -> decodePolyline(p)
+                is JSONObject -> p.optJSONArray("coordinates")?.let { c -> (0 until c.length()).map { c.getJSONArray(it).let { xy -> doubleArrayOf(xy.getDouble(1), xy.getDouble(0)) } } }.orEmpty()
+                else -> emptyList()
             }
             if (pts.size < 2) return null
             val cum = DoubleArray(pts.size)
             for (i in 1 until pts.size) cum[i] = cum[i - 1] + haversine(pts[i - 1], pts[i])
-            val sum = r.optJSONObject("summary") ?: JSONObject()
-            val total = sum.optDouble("lengthInMeters", cum.last()).takeIf { it > 0 } ?: cum.last()
+            val total = r.optDouble("distance", cum.last()).takeIf { it > 0 } ?: cum.last()
             val scale = if (cum.last() > 0) total / cum.last() else 1.0
             for (i in cum.indices) cum[i] *= scale
-            val travel = sum.optDouble("travelTimeInSeconds", 0.0)
-            val free = sum.optDouble("noTrafficTravelTimeInSeconds", Double.NaN).takeIf { !it.isNaN() && it > 0 }
-                ?: (travel - sum.optDouble("trafficDelayInSeconds", 0.0)).coerceAtLeast(1.0)
+            val free = (r.optDouble("time", 0.0) / 1000).coerceAtLeast(1.0)
+            val avg = total / free // m/s lúc đường thông
+            val ann = r.optJSONObject("annotations")
+            val segs = congestionSegments(ann?.optJSONArray("congestion"), pts.size)
             val intervals = mutableListOf<Interval>()
-            val secs = r.optJSONArray("sections")
-            if (secs != null) for (i in 0 until secs.length()) {
-                val x = secs.getJSONObject(i)
-                if (!x.optString("sectionType").equals("TRAFFIC", true)) continue
-                val a = x.optInt("startPointIndex", 0).coerceIn(0, pts.lastIndex)
-                val b = x.optInt("endPointIndex", pts.lastIndex).coerceIn(0, pts.lastIndex)
-                val mag = x.optInt("magnitudeOfDelay", 0)
-                val sp = when (x.optString("simpleCategory")) {
-                    "ROAD_CLOSURE" -> Speed.JAM
-                    "JAM" -> if (mag >= 2) Speed.JAM else Speed.SLOW
-                    else -> if (mag >= 3) Speed.JAM else Speed.SLOW
-                }
-                if (b > a) intervals += Interval(cum[a], cum[b], sp)
+            var extra = 0.0
+            var known = false
+            for ((a, b, lv) in segs) {
+                if (lv in setOf("low", "moderate", "heavy", "severe")) known = true
+                val speed = when (lv) { "moderate" -> Speed.SLOW; "heavy", "severe" -> Speed.JAM; else -> continue }
+                val len = cum[b] - cum[a]
+                if (len <= 0) continue
+                intervals += Interval(cum[a], cum[b], speed)
+                val v = BAND_KMH[lv]!! / 3.6
+                if (v < avg) extra += len / v - len / avg
             }
-            // Tên đường theo từng chỉ dẫn: mỗi chỉ dẫn áp cho đoạn từ nó tới chỉ dẫn sau
+            // Tên đường theo từng chỉ dẫn: interval = [điểm đầu, điểm cuối] của chỉ dẫn
             val steps = mutableListOf<Step>()
-            val ins = r.optJSONObject("guidance")?.optJSONArray("instructions")
-            if (ins != null) {
-                val list = (0 until ins.length()).map { ins.getJSONObject(it) }.sortedBy { it.optDouble("routeOffsetInMeters", 0.0) }
-                var lastRoad: String? = null
-                for ((k, x) in list.withIndex()) {
-                    val start = x.optDouble("routeOffsetInMeters", 0.0)
-                    val end = list.getOrNull(k + 1)?.optDouble("routeOffsetInMeters", total) ?: total
-                    val road = x.optString("street").ifBlank { x.optJSONArray("roadNumbers")?.optString(0).orEmpty() }.ifBlank { null }
-                        ?: roadFromInstruction(x.optString("message")) ?: lastRoad
-                    if (end > start) steps += Step(start, end, road)
-                    lastRoad = road
-                }
+            val ins = r.optJSONArray("instructions")
+            var lastRoad: String? = null
+            if (ins != null) for (k in 0 until ins.length()) {
+                val x = ins.getJSONObject(k)
+                val iv = x.optJSONArray("interval")
+                val a = iv?.optInt(0)?.coerceIn(0, pts.lastIndex) ?: continue
+                val b = iv.optInt(1, a).coerceIn(0, pts.lastIndex)
+                val road = x.optString("street_name").ifBlank { null } ?: roadFromInstruction(x.optString("text")) ?: lastRoad
+                if (b > a) steps += Step(cum[a], cum[b], road)
+                lastRoad = road
             }
-            return Trip(dest, pts, cum, total, travel, free, intervals, steps, System.currentTimeMillis(), origin)
+            return Trip(dest, pts, cum, total, free + extra, free, intervals, steps, System.currentTimeMillis(), origin, hasTraffic = known)
         }
 
         /** Vị trí hiện tại trên tuyến (mét từ điểm đầu): điểm gần nhất của đường đi. */

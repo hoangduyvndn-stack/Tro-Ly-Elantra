@@ -16,29 +16,17 @@ class App : Application() {
     /** E4B: quản gia, trò chuyện, suy luận */
     lateinit var llmSmart: LlmManager; private set
 
-    /** Chế độ mô hình anh chọn trong Cấu hình: "hybrid" (cả hai), "e2b" hoặc "e4b". */
-    val modelMode: String get() = AppConfig.raw("mo_hinh").trim().lowercase().ifBlank { "hybrid" }
+    /** Không còn mục chọn mô hình: luôn nạp cả hai (E2B gắn chủ đề tin, E4B hiểu ngữ cảnh khi không có Gemini). */
+    val modelMode: String get() = "hybrid"
 
-    /** E2B luôn bật (chỉ lo tin tức: lọc, gắn chủ đề, tóm tắt). Cấu hình "mo_hinh" chỉ chọn có nạp E4B dự phòng cho trò chuyện hay không. */
-    fun isEnabled(l: LlmManager) = when (modelMode) {
-        "e2b" -> l === llmFast
-        else -> true
-    }
+    fun isEnabled(l: LlmManager) = true
 
-    /** Mô hình cho việc tin tức: luôn là E2B (anh chốt E2B chỉ lo lọc tin và gắn chủ đề). */
+    /** E2B chỉ lo việc nền khi mở app: gắn chủ đề tin mới. */
     val fast: LlmManager get() = llmFast
 
-    /** Mô hình cho vai quản gia: E4B nếu sẵn sàng, không thì tạm dùng E2B. */
+    /** Hiểu ngữ cảnh, trò chuyện khi không có Gemini: E4B. E4B chưa nạp xong (mới mở app) thì tạm dùng E2B. */
     val butler: LlmManager
-        get() {
-            when (modelMode) {
-                "e2b" -> return llmFast
-                "e4b" -> if (llmSmart.state.value is LlmManager.State.Ready || llmFast.state.value !is LlmManager.State.Ready) return llmSmart
-            }
-            val fastOk = llmFast.state.value is LlmManager.State.Ready
-            if (fastOk && thermal.hot.value) return llmFast // máy nóng: dùng E2B nhẹ hơn
-            return if (llmSmart.state.value is LlmManager.State.Ready || !fastOk) llmSmart else llmFast
-        }
+        get() = if (llmSmart.state.value is LlmManager.State.Ready || llmFast.state.value !is LlmManager.State.Ready) llmSmart else llmFast
 
     /** Nạp mô hình được chọn, giải phóng mô hình bị tắt. Nạp lần lượt để máy không nóng. */
     suspend fun applyModelMode() {
@@ -66,7 +54,11 @@ class App : Application() {
         prefs = Prefs(this)
         news = NewsRepository(this, prefs)
         speaker = Speaker(this, prefs)
-        ReadTracker.init(this, speaker)
+        ReadTracker.init(this, speaker) { prefs.speechRate }
+        // Bài đã đọc (xong, hoặc quá nửa thời gian rồi bị ngắt): gắn thẻ "đã đọc" vào bài trong kho
+        ReadTracker.readListeners += { link ->
+            scope.launch { runCatching { news.patch(mapOf(link to { a: Article -> if (ReadTracker.READ_TAG in a.tags) a else a.copy(tags = a.tags + ReadTracker.READ_TAG) })) } }
+        }
         // Kho tin vừa đổi: E2B gắn chủ đề cho tin mới (chạy nền, nhường khi anh đang ra lệnh)
         news.onUpdated = {
             scope.launch { runCatching { tagger.tagPending() } }

@@ -223,8 +223,8 @@ class AutoMediaService : MediaLibraryService() {
         parentId == TOPICS -> TOPIC_LIST.map { (key, name) -> folder(TOPIC + key, name) }
         parentId.startsWith(TOPIC) -> {
             val name = TOPIC_LIST.firstOrNull { TOPIC + it.first == parentId }?.second ?: ""
-            NewsTags.match(NewsTags.parseQuery("tin về $name"), app.news.articles).list
-                .filter { !ReadTracker.isRead(it.link) }.take(30).map { articleItem(it) }
+            // bài đã đọc vẫn còn nhưng xếp cuối danh sách
+            NewsTags.match(NewsTags.parseQuery("tin về $name"), app.news.articles).list.take(30).map { articleItem(it) }
         }
         parentId == QUICK -> listOf(
             action(BRIEF, "Bản tin 5 tin mới", "Elantra đọc nhanh 5 tiêu đề"),

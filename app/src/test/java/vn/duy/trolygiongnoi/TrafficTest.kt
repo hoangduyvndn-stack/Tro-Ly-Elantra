@@ -2,6 +2,7 @@ package vn.duy.trolygiongnoi
 
 import android.location.Location
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -123,29 +124,49 @@ class TrafficRouteTest {
 @RunWith(RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [33])
 class TrafficParseTest {
-    @Test fun parseTomTomResponse() {
-        // Tuyến thẳng 4 điểm (~3,3 km), đoạn giữa kẹt nặng
-        val json = """{"routes":[{"summary":{"lengthInMeters":3340,"travelTimeInSeconds":900,"noTrafficTravelTimeInSeconds":600,"trafficDelayInSeconds":300},
-            "legs":[{"points":[{"latitude":16.3196,"longitude":107.7747},{"latitude":16.3296,"longitude":107.7747},
-              {"latitude":16.3396,"longitude":107.7747},{"latitude":16.3496,"longitude":107.7747}]}],
-            "sections":[{"startPointIndex":0,"endPointIndex":3,"sectionType":"TRAVEL_MODE"},
-              {"startPointIndex":1,"endPointIndex":2,"sectionType":"TRAFFIC","simpleCategory":"JAM","magnitudeOfDelay":3,"delayInSeconds":240},
-              {"startPointIndex":2,"endPointIndex":3,"sectionType":"TRAFFIC","simpleCategory":"JAM","magnitudeOfDelay":1}],
-            "guidance":{"instructions":[{"routeOffsetInMeters":0,"street":"QL1A","message":"Đi về hướng Bắc trên QL1A"},
-              {"routeOffsetInMeters":1100,"street":"Hùng Vương","message":"Rẽ phải vào Hùng Vương"},
-              {"routeOffsetInMeters":3340,"message":"Bạn đã đến nơi"}]}}]}"""
+    @Test fun parseVietmapResponse() {
+        // Tuyến thẳng 4 điểm (~3,3 km), đoạn giữa kẹt nặng, đoạn cuối hơi chậm
+        val poly = encode(listOf(16.3196 to 107.7747, 16.3296 to 107.7747, 16.3396 to 107.7747, 16.3496 to 107.7747))
+        val json = """{"code":"OK","paths":[{"distance":3340,"time":360000,"points":"${poly.replace("\\", "\\\\")}",
+            "instructions":[{"distance":1100,"interval":[0,1],"text":"Đi về hướng Bắc trên QL1A","street_name":"QL1A","time":120000},
+              {"distance":2240,"interval":[1,3],"text":"Rẽ phải vào Hùng Vương","street_name":"Hùng Vương","time":240000},
+              {"distance":0,"interval":[3,3],"text":"Đến nơi","street_name":""}],
+            "annotations":{"congestion":["low","severe","moderate"],"congestion_distance":[1110]}}]}"""
         val loc = Location("t").apply { latitude = 16.3196; longitude = 107.7747 }
         val t = Traffic.parse(json, "Huế", loc)!!
         assertEquals(3340.0, t.totalM, 1.0)
-        assertEquals(600.0, t.staticS, 0.1)
+        assertEquals(360.0, t.staticS, 0.1)
+        assertTrue(t.hasTraffic)
+        assertTrue(t.durationS > t.staticS + 300) // 1,1 km ở 7 km/h chậm thêm nhiều phút
         assertEquals(1, t.intervals.count { it.speed == Speed.JAM })
         assertEquals(1, t.intervals.count { it.speed == Speed.SLOW })
         val v = TrafficRules.judge(t.totalM, t.durationS, t.staticS, t.intervals)
-        assertEquals(Level.HEAVY, v.level) // chậm 50%
-        assertEquals(1, v.jamsAhead.size)
+        assertEquals(Level.HEAVY, v.level)
         assertEquals("đường Hùng Vương", Traffic.roadAt(t, v.jamsAhead[0]))
         val mid = Location("t").apply { latitude = 16.3396; longitude = 107.7747 }
         assertTrue(Traffic.posOn(t, mid) > 2000)
+        // không có mức kẹt: nói thật là không có dữ liệu
+        val none = Traffic.parse(json.replace(Regex("\"annotations\":\\{[^}]*\\}"), "\"annotations\":{}"), "Huế", loc)!!
+        assertFalse(none.hasTraffic)
+    }
+
+    @Test fun congestionShapes() {
+        val tri = org.json.JSONArray("[[0,2,\"heavy\"],[2,3,\"low\"]]")
+        assertEquals(listOf(Triple(0, 2, "heavy"), Triple(2, 3, "low")), Traffic.congestionSegments(tri, 4))
+        val obj = org.json.JSONArray("[{\"from\":1,\"to\":3,\"value\":\"moderate\"}]")
+        assertEquals(listOf(Triple(1, 3, "moderate")), Traffic.congestionSegments(obj, 4))
+    }
+
+    @Test fun parseVietmapSearch() {
+        val body = """[{"ref_id":"vm:1","distance":11.8,"address":"Nguyễn Tất Thành, Hải Vân, Đà Nẵng","name":"Chung cư Ori Garden","display":"Chung cư Ori Garden, Nguyễn Tất Thành"},
+            {"ref_id":"vm:2","distance":0.5,"address":"Hàm Nghi, Đà Nẵng","name":"English Garden"}]"""
+        val r = Traffic.parseSearch(body)
+        assertEquals(2, r.size)
+        assertTrue(Traffic.nameMatches("ori garden", "${r[0].name} ${r[0].address}"))
+        assertFalse(Traffic.nameMatches("ori garden", "${r[1].name} ${r[1].address}"))
+        val place = Traffic.parsePlace("""{"display":"x","lat":16.12,"lng":108.13}""")!!
+        assertEquals(16.12, place[0], 1e-6)
+        assertEquals("đường Hùng Vương, Hải Châu", Traffic.parseReverse("""[{"name":"12 Hùng Vương","address":"12 Hùng Vương, Hải Châu, Đà Nẵng","lat":16.0,"lng":108.0}]"""))
     }
 
     private fun encode(pts: List<Pair<Double, Double>>): String {

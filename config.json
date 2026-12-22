@@ -1,8 +1,8 @@
 {
-  "versionCode": 32,
-  "versionName": "0.25.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.25.0.apk",
-  "notes": "Android Auto: nút lùi trên vô lăng = làm mới cuộc nói chuyện rồi nghe, nút tiến = nghe. Tin mới chọn ngẫu nhiên, bấm vào đọc cả bài, nghe quá nửa tự thay tin khác. Đang đọc báo vẫn nghe lệnh khi đúng giọng anh.",
+  "versionCode": 33,
+  "versionName": "0.26.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.26.0.apk",
+  "notes": "Kiểm tra đường chuyển sang Vietmap (nhập khoá trong Cấu hình). Mỗi cuộc trò chuyện theo một chế độ: đọc tin, giao thông hay trò chuyện; chưa rõ thì hỏi lại. Gemini/E4B hiểu ngữ cảnh, E2B chỉ gắn chủ đề. Bài đã đọc hoặc đọc quá nửa thời gian rồi bị ngắt không hiện lại ở tin mới.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",

@@ -182,4 +182,18 @@ class NewsTagsTest {
         // tiếng loa đọc lại chính câu đang đọc thì bỏ qua
         assertNull(WakeEngine.newsCommand("tin số 2 genk điện thoại mới", "Tin số 2, Genk: điện thoại mới ra mắt."))
     }
+
+    @Test fun conversationModes() {
+        assertEquals(Assistant.Mode.NEWS, Assistant.parseIntent("TIN: đọc tin về game")?.first)
+        assertEquals("đọc tin về game", Assistant.parseIntent("TIN: đọc tin về game")?.second)
+        assertEquals(Assistant.Mode.TRAFFIC, Assistant.parseIntent("DUONG: đường đến Hội An có kẹt xe không")?.first)
+        assertEquals(Assistant.Mode.CHAT, Assistant.parseIntent("CHUYEN")?.first)
+        val ask = Assistant.parseIntent("HOI")
+        assertNotNull(ask); assertNull(ask!!.first)
+        assertNull(Assistant.parseIntent("tôi không biết"))
+        assertEquals(Assistant.Mode.NEWS, Assistant.domainOf(Assistant.routeName("đọc cho tôi tin tức mới nhất")))
+        assertEquals(Assistant.Mode.NEWS, Assistant.domainOf(Assistant.routeName("tìm tin tức về chủ đề phim")))
+        assertEquals(Assistant.Mode.TRAFFIC, Assistant.domainOf(Assistant.routeName("đoạn đường đi đến Hội An có bị kẹt xe không")))
+        assertNull(Assistant.domainOf("restart"))
+    }
 }
