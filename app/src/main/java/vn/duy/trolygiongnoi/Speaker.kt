@@ -124,6 +124,7 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
     /** Bắt đầu một câu trả lời mới. [streaming] = true nếu văn bản sẽ còn được thêm vào. */
     fun begin(streaming: Boolean) {
         session++
+        news = pendingNews; pendingNews = false
         stopInternal()
         sentences.clear()
         index = 0
@@ -163,12 +164,20 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
 
     fun cancel() {
         session++
+        news = false; pendingNews = false
         stopInternal()
         sentences.clear()
         index = 0
         streamOpen = false
         setState(State.IDLE)
     }
+
+    /** Đang đọc báo (bài hay danh sách tin): bộ nghe nền nhận lệnh của anh mà không cần gọi tên. */
+    @Volatile var news = false; private set
+    private var pendingNews = false
+    /** Đánh dấu lời sắp đọc (hoặc luồng đang mở) là đọc báo. */
+    fun markNews() { if (state == State.PLAYING && streamOpen) news = true else pendingNews = true }
+    val readingNews get() = news && state == State.PLAYING
 
     fun restart() {
         if (sentences.isEmpty()) return

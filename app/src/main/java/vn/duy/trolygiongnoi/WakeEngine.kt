@@ -65,6 +65,8 @@ class WakeEngine(private val context: Context, private val voice: VoiceProfile, 
 
     /** Trả về câu trợ lý đang đọc, hoặc null nếu đang im. */
     @Volatile var speechProbe: (() -> String?)? = null
+    /** Trợ lý có đang đọc báo không (lúc đó nghe lệnh không cần gọi tên). */
+    @Volatile var newsProbe: (() -> Boolean)? = null
     /** Trợ lý có đang đọc thành tiếng không. */
     @Volatile var speakingProbe: (() -> Boolean)? = null
 
@@ -96,19 +98,24 @@ class WakeEngine(private val context: Context, private val voice: VoiceProfile, 
                 val text = runCatching { asr.transcribe(head) }.getOrElse { Log.e(TAG, "asr", it); "" }
                 if (text.isBlank()) return@execute
                 lastHeard = text
+                var newsCmd = false
                 val hit = WakeMatcher.find(text, voice.wakeAliases)
                     ?: if (speakingProbe?.invoke() == true && text.split(' ').size <= 7 && Assistant.isStop(text) &&
                         !Assistant.fold(speechProbe?.invoke().orEmpty().lowercase()).contains(Assistant.fold(text.lowercase()))
                     ) WakeMatcher.Hit(0, 0, stop = true, command = HUSH_MARK) // đang đọc mà anh nói "dừng lại" thì dừng rồi nghe, không cần gọi tên
+                    else if (newsProbe?.invoke() == true && AppConfig.bool("nghe_khi_doc_bao") && voice.enrolled)
+                        newsCommand(text, speechProbe?.invoke().orEmpty())?.let { newsCmd = true; WakeMatcher.Hit(0, 0, stop = false, command = it) } ?: return@execute
+                    // đang đọc báo: câu lệnh rõ ràng (đọc tin số 2, tìm tin khác…) làm luôn, không cần gọi tên; giọng phải khớp chủ xe (kiểm tra bên dưới)
                     else return@execute
-                if (!hit.stop && selfSaysName()) return@execute
+                if (!hit.stop && !newsCmd && selfSaysName()) return@execute
                 val now = System.currentTimeMillis()
                 if (now - lastFire < 1500) return@execute
                 lastFire = now
                 val kind = if (hit.stop && hit.command == HUSH_MARK) Kind.HUSH else if (hit.stop) Kind.STOP else Kind.WAKE
-                val (ok, score) = voice.verify(if (samples.size > SR * 3) samples.copyOf(SR * 3) else samples)
+                val clip = if (samples.size > SR * 3) samples.copyOf(SR * 3) else samples
+                val (ok, score) = if (newsCmd) voice.verifyStrict(clip) else voice.verify(clip)
                 val cmd = if (kind == Kind.HUSH) "" else Assistant.capitalizeFirst(hit.command)
-                main.post { if (ok) listener?.onKeyword(kind, score, cmd) else listener?.onRejected(score) }
+                main.post { if (ok) listener?.onKeyword(kind, score, cmd) else if (!newsCmd) listener?.onRejected(score) }
             } finally { pending.decrementAndGet() }
         }
     }
@@ -264,6 +271,23 @@ class WakeEngine(private val context: Context, private val voice: VoiceProfile, 
 
     companion object {
         private const val HUSH_MARK = "\u0000hush"
+
+        /**
+         * Đang đọc báo mà nghe được một câu: nếu là câu lệnh rõ ràng (không phải câu trò chuyện)
+         * và không phải tiếng loa đọc lại thì trả về câu lệnh, ngược lại null.
+         */
+        /** Lệnh được làm luôn khi đang đọc báo: điều khiển tin và hỏi đường. Câu trò chuyện, thời tiết… vẫn cần gọi tên. */
+        private val NEWS_ROUTES = setOf("headlines", "more", "topic", "refresh", "number", "next", "pick", "summarize", "full",
+            "misread", "stop", "restart", "traffic_route", "route_best", "route_info")
+
+        fun newsCommand(text: String, recentSpeech: String): String? {
+            val words = Assistant.fold(text.lowercase()).split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
+            if (words.size !in 2..14) return null
+            val spoken = Assistant.fold(recentSpeech.lowercase()).split(Regex("[^a-z0-9]+")).toSet()
+            if (words.count { it in spoken } >= words.size * 0.7) return null // tiếng loa của chính mình
+            if (Assistant.routeName(text, newsMode = true) !in NEWS_ROUTES) return null
+            return Assistant.capitalizeFirst(text.trim())
+        }
         private const val TAG = "Wake"
         const val SR = 16000
     }

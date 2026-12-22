@@ -47,6 +47,7 @@ class WakeService : Service(), WakeEngine.Listener {
     override fun onKeyword(kind: WakeEngine.Kind, score: Float?, command: String) {
         val ui = MainActivity.foreground
         if (ui != null) { ui.onWakeKeyword(kind, command); return }
+        if (AutoMediaService.wakeHandler?.invoke(kind, command) == true) return // đang nghe Elantra trên Android Auto: làm ngay trên xe
         app.speaker.cancel() // đang đọc dưới nền thì dừng ngay để nghe anh
         if (kind == WakeEngine.Kind.STOP) return
         beep(this)

@@ -35,6 +35,9 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
 
     init { speaker.observers += this }
 
+    /** Elantra đang là nguồn phát trên xe (đang đọc danh sách tin hoặc đang trò chuyện). */
+    val active get() = chat || speaker.mediaOwner
+
     private val commands = Player.Commands.Builder().addAll(
         Player.COMMAND_PLAY_PAUSE, Player.COMMAND_STOP, Player.COMMAND_PREPARE,
         Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
@@ -162,7 +165,9 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
         playbackState = Player.STATE_READY
         speaker.takeMedia() // giữ quyền phát suốt danh sách, nhạc khác không chen vào giữa các bài
         mySession = speaker.session + 1 // say() → begin() sẽ tăng session lên đúng giá trị này
-        speaker.say(textOf(item))
+        val text = textOf(item)
+        speaker.markNews() // đang đọc báo: bộ nghe nền nhận lệnh đúng giọng anh
+        speaker.say(text)
     }
 
     // Giọng đọc đổi trạng thái: đọc xong bài thì tự sang bài sau, như một danh sách phát

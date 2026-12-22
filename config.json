@@ -1,8 +1,8 @@
 {
-  "versionCode": 31,
-  "versionName": "0.24.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.24.0.apk",
-  "notes": "Gemini lỗi chỉ nghỉ 1 phút. Elantra hỏi lại thì kêu bíp bíp rồi tự nghe (tối đa 3 lần). Hỏi \"anh muốn đi tới đâu\" thì câu trả lời được hiểu là nơi đến. Gộp lệnh trùng: tóm tắt chung một cách, kiểm tra giao thông chỉ theo tuyến TomTom.",
+  "versionCode": 32,
+  "versionName": "0.25.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.25.0.apk",
+  "notes": "Android Auto: nút lùi trên vô lăng = làm mới cuộc nói chuyện rồi nghe, nút tiến = nghe. Tin mới chọn ngẫu nhiên, bấm vào đọc cả bài, nghe quá nửa tự thay tin khác. Đang đọc báo vẫn nghe lệnh khi đúng giọng anh.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",

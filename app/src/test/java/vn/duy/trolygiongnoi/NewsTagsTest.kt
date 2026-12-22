@@ -1,6 +1,8 @@
 package vn.duy.trolygiongnoi
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -169,5 +171,15 @@ class NewsTagsTest {
         assertFalse(Assistant.greetingOk("Chào buổi sáng anh, sáng nay ăn gì chưa?", "sáng"))
         assertTrue(Assistant.greetingOk("Chào buổi sáng anh, em sẵn sàng rồi. Có 12 tin mới.", "sáng"))
         assertTrue(Assistant.greetingOk("Chào anh, mọi thứ sẵn sàng.", "tối"))
+    }
+
+    @Test fun commandsWhileReadingNews() {
+        assertNotNull(WakeEngine.newsCommand("đọc tin số 2", "Theo Genk, chiếc điện thoại mới ra mắt hôm qua."))
+        assertNotNull(WakeEngine.newsCommand("tìm tin khác", ""))
+        assertNotNull(WakeEngine.newsCommand("đọc hết bài", ""))
+        assertNull(WakeEngine.newsCommand("hôm nay trời đẹp quá ha", ""))
+        assertNull(WakeEngine.newsCommand("tin", ""))
+        // tiếng loa đọc lại chính câu đang đọc thì bỏ qua
+        assertNull(WakeEngine.newsCommand("tin số 2 genk điện thoại mới", "Tin số 2, Genk: điện thoại mới ra mắt."))
     }
 }

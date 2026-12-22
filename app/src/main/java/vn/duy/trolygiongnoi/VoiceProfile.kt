@@ -83,6 +83,15 @@ class VoiceProfile(private val context: Context) {
         return (sc >= t) to sc
     }
 
+    /** Như verify nhưng luôn đòi đúng giọng chủ xe (dùng khi nhận lệnh lúc đang đọc báo, không có tiếng gọi tên). */
+    fun verifyStrict(samples: FloatArray): Pair<Boolean, Float?> {
+        if (!enrolled) return false to null
+        val sc = score(samples) ?: return false to null
+        val strict = AppConfig.int("do_nghiem_giong", 5).coerceIn(1, 10)
+        val t = (threshold + (strict - 5) * 0.03f).coerceIn(0.2f, 0.8f)
+        return (sc >= t) to sc
+    }
+
     /** Lưu kết quả huấn luyện. */
     fun saveTraining(embeddings: List<FloatArray>, kwsThr: Float, boost: Float) {
         require(embeddings.size >= 3)

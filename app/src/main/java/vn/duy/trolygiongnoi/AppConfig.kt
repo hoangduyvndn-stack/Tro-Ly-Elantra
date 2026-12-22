@@ -89,6 +89,8 @@ object AppConfig {
         Field("doan_nghe_nham", G_VOICE, "AI đoán lại khi nghe nhầm (nói nhanh, sai chính tả)", "true", Type.BOOL),
         Field("bao_can_tra_loi", G_VOICE, "Khi {ten} hỏi lại: phát tiếng báo rồi tự nghe", "true", Type.BOOL,
             "Kêu “bíp bíp” lặp lại (tối đa 3 lần) cho tới khi {goi} trả lời"),
+        Field("nghe_khi_doc_bao", G_VOICE, "Đang đọc báo vẫn nghe lệnh (không cần gọi tên)", "true", Type.BOOL,
+            "Chỉ làm khi đúng giọng {goi} và là câu lệnh rõ ràng: tin số 2, tìm tin khác, đọc hết bài, dừng lại…"),
         Field("ranh_tay", G_VOICE, "Rảnh tay: trả lời xong tự nghe tiếp", "false", Type.BOOL),
 
         // ---- Trên xe ----

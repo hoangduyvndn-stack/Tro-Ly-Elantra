@@ -251,6 +251,12 @@ class Assistant(
 
     /** "Khởi động lại": quên hết ngữ cảnh đang có (tin vừa đọc, chủ đề, nơi đến, câu đang hỏi lại, hội thoại AI), như vừa mở app. */
     private fun restart() {
+        resetContext()
+        reply(AppConfig.fill("Dạ, đã khởi động lại."))
+    }
+
+    /** Xoá ngữ cảnh như "khởi động lại" nhưng không nói gì (nút lùi trên vô lăng). */
+    fun resetContext() {
         currentList = emptyList(); shortTitles = emptyMap(); newsMode = false; lastArticle = -1
         shown.clear(); topicLabel = null; topicPool = emptyList(); remaining = emptyList(); heardDuring = ""; pendingDest = null; awaitingReply = false
         app.traffic.reset()
@@ -258,7 +264,6 @@ class Assistant(
         app.llmFast.resetConversation(); app.llmSmart.resetConversation()
         AiStatus.ok(app)
         AiLog.add("Elantra", "khởi động lại: xoá ngữ cảnh hội thoại", "")
-        reply(AppConfig.fill("Dạ, đã khởi động lại."))
     }
 
     fun cancel() {
@@ -688,6 +693,7 @@ class Assistant(
         spoken.append(end)
         screen.append("\n\nNói “tin số mấy” để nghe kỹ, hoặc “tìm tin khác”.")
         onText(screen.toString())
+        speaker.markNews()
         speaker.append(spoken.toString())
         speaker.endStream()
     }
@@ -715,6 +721,7 @@ class Assistant(
         AiLog.add("Đọc bài", (if (full) "toàn bộ: " else if (isSummary) "tóm tắt: " else "cả bài (bài ngắn): ") + a.title.take(60),
             if (isSummary) (if (a.digest.isNotBlank()) "tóm tắt của E2B" else "3 câu đầu bài") else "${content.length} ký tự")
         ReadTracker.arm(a, content)
+        speaker.markNews()
         if (continueStream) { onText(text); speaker.append(text); speaker.endStream() } else reply(text, log = false)
     }
     private var summaryHints = 0

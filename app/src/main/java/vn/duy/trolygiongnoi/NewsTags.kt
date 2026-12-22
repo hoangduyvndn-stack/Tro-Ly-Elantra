@@ -206,6 +206,9 @@ object ReadTracker : Speaker.Listener {
         best = 0
     }
 
+    /** Gọi khi một bài vừa được nghe quá nửa (Android Auto gỡ bài đó khỏi danh sách). */
+    val readListeners = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
+
     fun fraction(link: String) = progress[link] ?: 0f
     fun isRead(link: String) = fraction(link) >= 0.5f
 
@@ -219,7 +222,11 @@ object ReadTracker : Speaker.Listener {
         if (i + 1 <= best) return
         best = i + 1
         val frac = best.toFloat() / ps.size
-        if (frac > (progress[l] ?: 0f)) { progress[l] = frac; save() }
+        val before = progress[l] ?: 0f
+        if (frac > before) {
+            progress[l] = frac; save()
+            if (before < 0.5f && frac >= 0.5f) readListeners.forEach { runCatching { it(l) } }
+        }
     }
 
     private fun save() {

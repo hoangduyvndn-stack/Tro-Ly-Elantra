@@ -68,7 +68,10 @@ class App : Application() {
         speaker = Speaker(this, prefs)
         ReadTracker.init(this, speaker)
         // Kho tin vừa đổi: E2B gắn chủ đề cho tin mới (chạy nền, nhường khi anh đang ra lệnh)
-        news.onUpdated = { scope.launch { runCatching { tagger.tagPending() } } }
+        news.onUpdated = {
+            scope.launch { runCatching { tagger.tagPending() } }
+            AutoMediaService.onNewsUpdated?.invoke()
+        }
         llmFast = LlmManager(this, LlmManager.E2B)
         llmSmart = LlmManager(this, LlmManager.E4B)
         memory = MemoryStore(this)
@@ -79,6 +82,7 @@ class App : Application() {
         // câu trợ lý đang/vừa đọc (gồm cả câu trước đó, vì nhận dạng chạy trễ vài giây)
         wake.speechProbe = { speaker.recentSpeech(12_000).ifBlank { null } }
         wake.speakingProbe = { speaker.state == Speaker.State.PLAYING }
+        wake.newsProbe = { speaker.readingNews }
         runCatching { NetworkWatcher(this).start() }
     }
 

@@ -4,6 +4,9 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
 import androidx.annotation.OptIn
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
@@ -47,11 +50,14 @@ class AutoMediaService : MediaLibraryService() {
         super.onCreate()
         player = SpeechPlayer(app) { textFor(it) }
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        session = MediaLibrarySession.Builder(this, player, Callback())
+        session = MediaLibrarySession.Builder(this, WheelPlayer(player), Callback())
             .setSessionActivity(open)
             .setMediaButtonPreferences(listOf(micButton))
             .build()
         player.onChatPlay = { startTalk() }
+        ReadTracker.readListeners += onArticleRead
+        onNewsUpdated = { main.post { latestIds.clear(); notifyLists() } }
+        wakeHandler = { kind, cmd -> onWake(kind, cmd) }
         app.scope.launch {
             if (app.news.articles.isEmpty()) app.news.loadCache()
             app.news.refreshIfStale(30)
@@ -72,22 +78,100 @@ class AutoMediaService : MediaLibraryService() {
             .setArtworkUri(NewsLogos.uriFor(this, "", "Elantra")).build()
     ).build()
 
-    private fun startTalk() {
-        val a = assistant ?: Assistant(app, app.scope) { _ -> } // chữ trên xe đi theo từng câu đang đọc (SpeechPlayer.onSentence).also { assistant = it }
-        val v = voice ?: CarVoice(this, app,
-            onStatus = { player.showLine(it) },
-            onHeard = { text, all ->
-                player.showLine("Anh: $text")
-                a.handle(text, all)
-            }).also { voice = it }
+    private fun ensureAssistant(): Assistant =
+        assistant ?: Assistant(app, app.scope) { _ -> }.also { assistant = it } // chữ trên xe đi theo từng câu đang đọc (SpeechPlayer.onSentence)
+
+    private fun ensureVoice(): CarVoice = voice ?: CarVoice(this, app,
+        onStatus = { player.showLine(it) },
+        onHeard = { text, all ->
+            player.showLine("Anh: $text")
+            ensureAssistant().handle(text, all)
+        }).also { voice = it }
+
+    /** Nút Micro: bấm lần nữa khi đang nghe thì thôi nghe. [keep] = đang nghe thì cứ nghe tiếp (nút trên vô lăng). */
+    private fun startTalk(status: String = "Em đang nghe anh nói…", keep: Boolean = false) {
+        val a = ensureAssistant()
+        val v = ensureVoice()
+        if (keep && v.listening) return
         a.cancel()
-        player.beginChat(chatItem, "Em đang nghe anh nói…")
+        player.beginChat(chatItem, status)
         v.listen()
+    }
+
+    /** Nút tiến trên vô lăng: mở micro nghe anh nói. */
+    private fun wheelNext() = startTalk(keep = true)
+
+    /** Nút lùi trên vô lăng: ngắt hết, quên cuộc nói chuyện (như "khởi động lại") rồi mở micro. */
+    private fun wheelBack() {
+        voice?.stop()
+        val a = ensureAssistant()
+        a.cancel()
+        a.resetContext()
+        startTalk("Đã làm mới, em đang nghe anh nói…")
+    }
+
+    /** Bộ nghe nền nghe được lệnh khi app không mở trên điện thoại: nếu Elantra đang phát trên xe thì làm ngay trên xe. */
+    private fun onWake(kind: WakeEngine.Kind, cmd: String): Boolean {
+        if (!player.active) return false
+        when (kind) {
+            WakeEngine.Kind.STOP -> { voice?.stop(); assistant?.cancel(); app.speaker.cancel() }
+            WakeEngine.Kind.HUSH -> startTalk(keep = true)
+            WakeEngine.Kind.WAKE -> if (cmd.split(' ').count { it.isNotBlank() } >= 2 && !Assistant.isStop(cmd)) {
+                val a = ensureAssistant()
+                a.cancel()
+                player.beginChat(chatItem, "Anh: $cmd")
+                a.handle(app.voice.correct(cmd), listOf(cmd))
+            } else startTalk(keep = true)
+        }
+        return true
+    }
+
+    /**
+     * Trình phát đưa cho Android Auto: nút tiến/lùi (trên vô lăng hay trên màn hình) không chuyển bài nữa
+     * mà gọi Elantra nghe. Bấm vào một bài trong danh sách vẫn đọc bài đó như cũ.
+     * Chỉ có tác dụng khi Elantra đang là nguồn phát; lúc nghe YouTube Music thì nút vẫn điều khiển nhạc.
+     */
+    private inner class WheelPlayer(p: SpeechPlayer) : ForwardingPlayer(p) {
+        override fun seekToNext() = wheelNext()
+        override fun seekToNextMediaItem() = wheelNext()
+        override fun seekToPrevious() = wheelBack()
+        override fun seekToPreviousMediaItem() = wheelBack()
+    }
+
+    // ---------------- Danh sách "Tin mới": ngẫu nhiên, bài nghe quá nửa tự được thay ----------------
+
+    private val main = Handler(Looper.getMainLooper())
+    private val latestIds = mutableListOf<String>()
+
+    /** 30 tin chưa nghe, chọn ngẫu nhiên trong các tin mới nhất; giữ nguyên thứ tự cho tới khi có bài bị gỡ hay tin mới về. */
+    private fun latestArticles(): List<Article> {
+        val unread = app.news.articles.filter { !ReadTracker.isRead(it.link) }
+        val byLink = unread.associateBy { it.link }
+        latestIds.retainAll { it in byLink }
+        if (latestIds.size < LATEST_SIZE) {
+            val pool = unread.take(LATEST_POOL).filter { it.link !in latestIds }.shuffled()
+            latestIds += pool.take(LATEST_SIZE - latestIds.size).map { it.link }
+        }
+        return latestIds.mapNotNull { byLink[it] }
+    }
+
+    private val onArticleRead: (String) -> Unit = { link -> main.post { latestIds.remove(link); notifyLists() } }
+
+    /** Báo màn hình xe tải lại danh sách (bài đã nghe quá nửa biến mất, tin khác thế vào). */
+    private fun notifyLists() {
+        val s = session ?: return
+        runCatching {
+            s.notifyChildrenChanged(ROOT, 3, null)
+            s.notifyChildrenChanged(LATEST, LATEST_SIZE, null)
+            TOPIC_LIST.forEach { (key, _) -> s.notifyChildrenChanged(TOPIC + key, LATEST_SIZE, null) }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
     override fun onDestroy() {
+        ReadTracker.readListeners -= onArticleRead
+        onNewsUpdated = null; wakeHandler = null
         voice?.release(); assistant?.cancel()
         session?.run { player.release(); release() }
         session = null
@@ -131,11 +215,11 @@ class AutoMediaService : MediaLibraryService() {
 
     private fun children(parentId: String): List<MediaItem> = when {
         parentId == ROOT -> listOf(
-            folder(LATEST, "Tin mới", "${app.news.articles.count { !ReadTracker.isRead(it.link) }} tin chưa nghe"),
+            folder(LATEST, "Tin mới", "${app.news.articles.count { !ReadTracker.isRead(it.link) }} tin chưa nghe · chọn ngẫu nhiên"),
             folder(TOPICS, "Chủ đề", "Công nghệ, xe, game, phim"),
             folder(QUICK, "Nghe nhanh", "Bản tin 5 tin, cập nhật tin"),
         )
-        parentId == LATEST -> app.news.articles.filter { !ReadTracker.isRead(it.link) }.take(30).map { articleItem(it) }
+        parentId == LATEST -> latestArticles().map { articleItem(it) }
         parentId == TOPICS -> TOPIC_LIST.map { (key, name) -> folder(TOPIC + key, name) }
         parentId.startsWith(TOPIC) -> {
             val name = TOPIC_LIST.firstOrNull { TOPIC + it.first == parentId }?.second ?: ""
@@ -167,8 +251,8 @@ class AutoMediaService : MediaLibraryService() {
                 val a = app.news.articles.firstOrNull { it.link == id.removePrefix(ART) }
                 if (a == null) item.mediaMetadata.title?.toString().orEmpty()
                 else {
-                    // Mặc định đọc tóm tắt 3 câu; bài đọc quá nửa không còn nằm trong "Tin mới"
-                    val content = Reading.textFor(a, full = false)
+                    // Bấm vào bài trên xe là đọc cả bài; nghe quá nửa thì bài tự rời danh sách
+                    val content = Reading.textFor(a, full = true)
                     ReadTracker.arm(a, content)
                     "${a.title.trimEnd('.')}. $content"
                 }
@@ -274,6 +358,12 @@ class AutoMediaService : MediaLibraryService() {
     companion object {
         private const val ROOT = "root"
         private const val LATEST = "latest"
+        private const val LATEST_SIZE = 30
+        private const val LATEST_POOL = 120
+        /** Kho tin vừa cập nhật (App gọi). */
+        @Volatile var onNewsUpdated: (() -> Unit)? = null
+        /** Bộ nghe nền chuyển lệnh sang xe khi Elantra đang phát trên Android Auto; trả về false nếu không xử lý. */
+        @Volatile var wakeHandler: ((WakeEngine.Kind, String) -> Boolean)? = null
         private const val TOPICS = "topics"
         private const val TOPIC = "topic:"
         private const val QUICK = "quick"
