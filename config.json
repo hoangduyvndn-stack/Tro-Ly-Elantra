@@ -1,8 +1,8 @@
 {
-  "versionCode": 33,
-  "versionName": "0.26.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.26.0.apk",
-  "notes": "Kiểm tra đường chuyển sang Vietmap (nhập khoá trong Cấu hình). Mỗi cuộc trò chuyện theo một chế độ: đọc tin, giao thông hay trò chuyện; chưa rõ thì hỏi lại. Gemini/E4B hiểu ngữ cảnh, E2B chỉ gắn chủ đề. Bài đã đọc hoặc đọc quá nửa thời gian rồi bị ngắt không hiện lại ở tin mới.",
+  "versionCode": 34,
+  "versionName": "0.26.1",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.26.1.apk",
+  "notes": "Hỏi một con đường (vd. đường Nguyễn Tất Thành có kẹt không) thì xem đúng đoạn đường đó trên tuyến đang chạy. Tên đường đoạn kẹt lấy theo chính tuyến, không lấy đường gần nhất.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",

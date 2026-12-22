@@ -171,9 +171,9 @@ class Traffic(private val app: App) {
         val (trip, loc) = fresh() ?: return noTrip()
         val v = judge(trip, loc)
         if (v.jamsAhead.isEmpty()) return AppConfig.fill("Dạ, đường tới ${trip.dest} hiện không có đoạn kẹt nào đáng kể ạ.")
-        // Tên đường: lấy từ chỉ dẫn từng chặng; thiếu thì hỏi Vietmap địa chỉ ở giữa đoạn kẹt (tối đa 2 lần)
+        // Tên đường: lấy từ chỉ dẫn của chính tuyến (đường gần nhất chưa chắc là đường trên tuyến); thiếu mới hỏi Vietmap địa chỉ ở giữa đoạn kẹt (tối đa 2 lần)
         val named = v.jamsAhead.sortedByDescending { it.len }.take(4).mapIndexed { i, j ->
-            val name = (if (i < 2) reverseName(pointAt(trip, j.midM)) else null) ?: roadAt(trip, j)
+            val name = roadAt(trip, j) ?: (if (i < 2) reverseName(pointAt(trip, j.midM)) else null)
             j to name
         }
         val byRoad = named.filter { it.second != null }.groupBy { it.second!! }
@@ -185,6 +185,40 @@ class Traffic(private val app: App) {
         val most = if (main.value >= total * 0.5) "Phần lớn" else "Nhiều nhất"
         return "Dạ, $most nằm ở ${main.key}" + (if (rest.isNotEmpty()) ", ngoài ra còn ${rest.joinToString(" và ")}" else "") +
             ". Tổng các đoạn kẹt khoảng ${TrafficRules.distText(total)} ạ."
+    }
+
+    /**
+     * "Đường Nguyễn Tất Thành có kẹt không" (khi đang có tuyến): xem riêng đoạn đường đó TRÊN tuyến anh đang chạy.
+     * Tuyến không đi qua đường đó thì nói rõ, kèm các đường chính của tuyến.
+     */
+    suspend fun roadJam(road: String): String {
+        val (trip, loc) = fresh() ?: return noTrip()
+        val label = roadLabel(road)
+        val key = Assistant.fold(road.lowercase()).replace(Regex("^(duong|pho)\\s+"), "").trim()
+        val steps = trip.steps.filter { s -> s.road?.let { Assistant.fold(it.lowercase()).contains(key) } == true }
+        val roads = mainRoads(trip)
+        AiLog.add("Elantra", "xem $label trên tuyến tới ${trip.dest}", "tuyến đi qua: " + trip.steps.mapNotNull { it.road }.distinct().joinToString(" → ").ifBlank { "(Vietmap không ghi tên đường)" })
+        if (steps.isEmpty()) return AppConfig.fill("Dạ, tuyến tới ${trip.dest} không đi qua $label" +
+            (if (roads.isNotEmpty()) ", tuyến này chủ yếu đi ${roads.joinToString(", ")}" else "") + " ạ.")
+        val pos = posOn(trip, loc)
+        val ahead = steps.filter { it.endM > pos + 30 }
+        if (ahead.isEmpty()) return AppConfig.fill("Dạ, {goi} đã đi qua đoạn $label trên tuyến rồi ạ.")
+        val len = ahead.sumOf { it.endM - maxOf(it.startM, pos) }
+        if (!trip.hasTraffic) return AppConfig.fill("Dạ, tuyến có đi qua $label, khoảng ${TrafficRules.distText(len)}, nhưng Vietmap chưa có dữ liệu kẹt xe đoạn này ạ.")
+        fun overlaps(a: Double, b: Double) = ahead.any { b > maxOf(it.startM, pos) && a < it.endM }
+        val v = judge(trip, loc)
+        val jams = v.jamsAhead.filter { overlaps(it.startM, it.endM) }
+        val slow = trip.intervals.filter { it.speed == Speed.SLOW && overlaps(it.startM, it.endM) }
+        return when {
+            jams.isNotEmpty() -> {
+                val near = jams.minByOrNull { it.startM }!!
+                val dist = (near.startM - pos).coerceAtLeast(0.0)
+                AppConfig.fill("Dạ, đoạn $label trên tuyến có ${if (jams.size == 1) "một chỗ" else "${jams.size} chỗ"} kẹt, tổng khoảng ${TrafficRules.distText(jams.sumOf { it.len })}" +
+                    (if (dist < 150) ", {goi} đang ở ngay đoạn kẹt" else ", chỗ gần nhất cách {goi} khoảng ${TrafficRules.distText(dist)}") + " ạ.")
+            }
+            slow.isNotEmpty() -> AppConfig.fill("Dạ, đoạn $label trên tuyến hơi đông, có chỗ chậm dài khoảng ${TrafficRules.distText(slow.sumOf { it.len })}, không kẹt ạ.")
+            else -> AppConfig.fill("Dạ, đoạn $label trên tuyến tới ${trip.dest}, dài khoảng ${TrafficRules.distText(len)}, đang thông thoáng ạ.")
+        }
     }
 
     private fun noTrip() = AppConfig.fill("Dạ, {goi} muốn đi đâu để {xung} kiểm tra đường? Ví dụ: kiểm tra giao thông đến thành cổ Huế.")
@@ -445,7 +479,8 @@ class Traffic(private val app: App) {
 
     private fun tripDetail(t: Trip): String {
         val secs = t.intervals.filter { it.speed != Speed.NORMAL }
-        return "${"%.1f".format(t.totalM / 1000)} km · ${(t.durationS / 60).toInt()} phút (đường thông ${(t.staticS / 60).toInt()} phút)" +
+        val roads = t.steps.mapNotNull { it.road }.distinct().take(8).joinToString(" → ").ifBlank { "không ghi tên" }
+        return "${"%.1f".format(t.totalM / 1000)} km · ${(t.durationS / 60).toInt()} phút (đường thông ${(t.staticS / 60).toInt()} phút) · đường: $roads" +
             (if (!t.hasTraffic) " · Vietmap không có dữ liệu kẹt xe" else if (secs.isEmpty()) " · không có đoạn chậm/kẹt" else " · " + secs.take(6).joinToString("; ") {
                 "${if (it.speed == Speed.JAM) "kẹt" else "chậm"} km ${"%.1f".format(it.startM / 1000)}–${"%.1f".format(it.endM / 1000)}"
             })
@@ -647,7 +682,9 @@ class Traffic(private val app: App) {
                 val iv = x.optJSONArray("interval")
                 val a = iv?.optInt(0)?.coerceIn(0, pts.lastIndex) ?: continue
                 val b = iv.optInt(1, a).coerceIn(0, pts.lastIndex)
-                val road = x.optString("street_name").ifBlank { null } ?: roadFromInstruction(x.optString("text")) ?: lastRoad
+                // Chỉ dẫn không ghi tên: chỉ coi là cùng đường khi đi thẳng tiếp (sign 0), rẽ thì không đoán
+                val road = x.optString("street_name").ifBlank { null } ?: roadFromInstruction(x.optString("text"))
+                    ?: if (x.optInt("sign", 1) == 0) lastRoad else null
                 if (b > a) steps += Step(cum[a], cum[b], road)
                 lastRoad = road
             }

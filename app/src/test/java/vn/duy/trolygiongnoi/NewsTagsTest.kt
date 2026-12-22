@@ -196,4 +196,13 @@ class NewsTagsTest {
         assertEquals(Assistant.Mode.TRAFFIC, Assistant.domainOf(Assistant.routeName("đoạn đường đi đến Hội An có bị kẹt xe không")))
         assertNull(Assistant.domainOf("restart"))
     }
+
+    @Test fun roadOnRoute() {
+        assertEquals("nguyễn tất thành", Assistant.roadOf("Ngoài đường nguyễn tất thành có đang kẹt xe không?"))
+        assertEquals("Nguyễn Văn Linh", Assistant.roadOf("đường Nguyễn Văn Linh thế nào"))
+        assertEquals("cầu Rồng", Assistant.roadOf("cầu Rồng có đông không"))
+        assertNull(Assistant.roadOf("Đường đến chung cư ori garden có kẹt xe không?"))
+        assertNull(Assistant.roadOf("đoạn đường đó có kẹt không"))
+        assertNull(Assistant.roadOf("đường đi Hội An bao xa"))
+    }
 }

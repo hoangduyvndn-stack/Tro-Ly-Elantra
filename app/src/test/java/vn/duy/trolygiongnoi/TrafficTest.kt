@@ -155,6 +155,9 @@ class TrafficParseTest {
         assertEquals(listOf(Triple(0, 2, "heavy"), Triple(2, 3, "low")), Traffic.congestionSegments(tri, 4))
         val obj = org.json.JSONArray("[{\"from\":1,\"to\":3,\"value\":\"moderate\"}]")
         assertEquals(listOf(Triple(1, 3, "moderate")), Traffic.congestionSegments(obj, 4))
+        // dạng Vietmap thật (Lịch sử của anh): {"value":..., "first":..., "last":...}
+        val vm = org.json.JSONArray("[{\"value\":\"heavy\",\"first\":0,\"last\":2}]")
+        assertEquals(listOf(Triple(0, 2, "heavy")), Traffic.congestionSegments(vm, 4))
     }
 
     @Test fun parseVietmapSearch() {

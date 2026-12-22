@@ -119,6 +119,9 @@ class Assistant(
         cancel()
         val webOn = AppConfig.bool("tra_cuu_mang")
         var route = routeName(utterance, newsMode, webOn)
+        // "Đường Nguyễn Tất Thành có kẹt không": hỏi một con đường (không phải nơi đến) → xem đường đó trên tuyến đang chạy
+        if (route in setOf("llm", "traffic", "traffic_route", "traffic_when", "traffic_where") && destOf(utterance) == null && roadOf(utterance) != null &&
+            Regex("\\b(ket|tac|un tac|dong xe|thong thoang|giao thong|the nao|ra sao)\\b").containsMatchIn(fold(utterance.lowercase()))) route = "traffic_road"
         // Vừa hỏi đường tới một nơi (trong 30 phút): "đoạn đường đó", "chỗ đó"... là nơi vừa hỏi
         recentDest()?.let { _ ->
             val n0 = fold(utterance.lowercase())
@@ -263,6 +266,15 @@ class Assistant(
                     .replace(Regex("(?i)^(đi tới|đi đến|đi về|tới|đến|về|ra|vào)\\s+"), "").trim()
                 val ask = pendingAsk
                 trafficSay { app.traffic.checkRoute(d, null, ask) }
+            }
+            "traffic_road" -> {
+                newsMode = false
+                val road = roadOf(utterance)!!
+                when {
+                    !app.traffic.hasKey -> webAnswer(utterance, Web.TRAFFIC)
+                    recentDest() != null -> trafficSay { app.traffic.roadJam(road) }
+                    else -> askDest(Traffic.Ask.TRAFFIC)
+                }
             }
             "traffic_when" -> { newsMode = false; if (app.traffic.hasKey) trafficSay { app.traffic.whenJam() } else webAnswer(utterance, Web.TRAFFIC) }
             "traffic_where" -> { newsMode = false; if (app.traffic.hasKey) trafficSay { app.traffic.whereJam() } else webAnswer(utterance, Web.TRAFFIC) }
@@ -984,7 +996,7 @@ class Assistant(
         private const val POOL = 40
         private val MODE_LABEL = mapOf(Mode.NEWS to "đọc tin tức", Mode.TRAFFIC to "giao thông, tìm đường", Mode.CHAT to "trò chuyện")
         private val NEWS_ROUTES = setOf("headlines", "more", "topic", "refresh", "number", "next", "pick", "summarize", "full", "misread")
-        private val TRAFFIC_ROUTES = setOf("traffic", "traffic_route", "route_info", "route_best", "place_clarify", "dest_answer",
+        private val TRAFFIC_ROUTES = setOf("traffic", "traffic_road", "traffic_route", "route_info", "route_best", "place_clarify", "dest_answer",
             "traffic_when", "traffic_where", "navigate")
 
         /** Lệnh thuộc chế độ nào. null = lệnh chung (dừng, khởi động lại, ghi nhớ, mở app…), không đổi chế độ; "llm" chưa rõ. */
@@ -1030,7 +1042,7 @@ class Assistant(
             "refresh" to "cập nhật lại tin", "number" to "đọc bài theo số", "next" to "đọc bài tiếp", "pick" to "chọn bài theo mô tả",
             "route_best" to "hỏi tuyến đường hợp lý nhất", "place_clarify" to "nói thêm vị trí nơi đến", "dest_answer" to "trả lời nơi muốn đến",
             "summarize" to "tóm tắt bài", "full" to "đọc toàn bộ bài", "misread" to "báo đọc nhầm", "stop" to "dừng đọc", "restart" to "khởi động lại", "weather" to "thời tiết", "traffic" to "giao thông (tin trên mạng)",
-            "traffic_route" to "kiểm tra kẹt xe theo tuyến", "traffic_when" to "hỏi đoạn kẹt gần nhất", "traffic_where" to "hỏi đoạn nào đang kẹt", "route_info" to "hỏi quãng đường, thời gian đi",
+            "traffic_route" to "kiểm tra kẹt xe theo tuyến", "traffic_when" to "hỏi đoạn kẹt gần nhất", "traffic_where" to "hỏi đoạn nào đang kẹt", "traffic_road" to "hỏi một con đường trên tuyến đang chạy", "route_info" to "hỏi quãng đường, thời gian đi",
             "where" to "hỏi vị trí", "speed" to "hỏi tốc độ", "navigate" to "chỉ đường", "open_app" to "mở ứng dụng", "list_apps" to "danh sách ứng dụng",
             "remember" to "ghi nhớ", "forget" to "quên ghi nhớ", "instruction" to "lời dặn", "recall" to "nhắc lại ghi nhớ", "music" to "nhạc", "live" to "tra cứu mạng",
         )
@@ -1134,6 +1146,17 @@ class Assistant(
         }
 
         /** Nơi đến trong câu: "… đoạn đi đến thành cổ Huế" → "thành cổ Huế". */
+        /** "Ngoài đường Nguyễn Tất Thành có kẹt không" → "Nguyễn Tất Thành". Không nhận "đường đi/đường tới…" (đó là hỏi nơi đến). */
+        internal fun roadOf(utterance: String): String? {
+            val q = utterance.trim().trimEnd('.', '?', '!')
+            val m = Regex("(?i)(?<!\\p{L})(đường|phố|cầu|quốc lộ|cao tốc|đại lộ)\\s+(?!(?:đi|đến|tới|về|ra|vào|nào|này|đó|kia|nay|xá|sá|phố|sắt|bộ|xe|cho)(?!\\p{L}))(.+?)" +
+                "(?=\\s+(?:có|đang|hiện|bây giờ|lúc này|thế nào|ra sao|như thế nào|kẹt|tắc|đông|bị|thì|không|sao)(?!\\p{L})|$)").find(q) ?: return null
+            val kind = m.groupValues[1].lowercase()
+            val name = m.groupValues[2].trim()
+            if (name.length < 2) return null
+            return if (kind == "đường" || kind == "phố") name else "$kind $name"
+        }
+
         internal fun destOf(utterance: String): String? {
             val q = utterance.trim().trimEnd('.', '?', '!')
             val m = Regex("(?i)(?<!\\p{L})(?:đi đến|đi tới|đi về|đi ra|đi vào|đến|tới|về|ra|vào)\\s+(.+)$").find(q) ?: return null
