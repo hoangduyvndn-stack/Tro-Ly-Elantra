@@ -75,6 +75,7 @@ class AutoMediaService : MediaLibraryService() {
     private val chatItem get() = MediaItem.Builder().setMediaId(CHAT).setMediaMetadata(
         MediaMetadata.Builder().setTitle("Trò chuyện với ${AppConfig.raw("ten").ifBlank { "Elantra" }}")
             .setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_NEWS)
+            .setAlbumTitle("AI Assistant • ${AppConfig.raw("ten_xe").ifBlank { "Elantra CN7" }}")
             .setArtworkUri(CarArt.uri(this)).build()
     ).build()
 

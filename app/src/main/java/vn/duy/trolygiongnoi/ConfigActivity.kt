@@ -382,7 +382,7 @@ class ConfigActivity : Activity() {
 
     private var carArtInfo: TextView? = null
     private fun updateCarArtInfo() {
-        carArtInfo?.text = if (CarArt.hasCustom(this)) "Ảnh trên Android Auto: ảnh xe anh đã chọn." else "Ảnh trên Android Auto: ảnh mặc định (chữ ELANTRA, viền đỏ N Line)."
+        carArtInfo?.text = if (CarArt.hasCustom(this)) "Ảnh trên Android Auto: ảnh xe anh đã chọn." else "Ảnh trên Android Auto: ảnh mặc định (nền tối, tên xe và phiên bản)."
     }
 
     @Deprecated("Deprecated in Java")

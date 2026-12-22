@@ -30,6 +30,14 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
     /** Đang trò chuyện (bấm nút Micro): mục hiện tại là "Trò chuyện với Elantra", trạng thái theo giọng nói. */
     private var chat = false
     private var beforeChat: Pair<List<MediaItem>, Int>? = null
+    /** Thanh tiến trình trên xe: thời gian dự kiến đọc hết bài và đã đọc bao lâu (mili giây). */
+    private var durMs = 0L
+    private var posMs = 0L
+    private var since = 0L
+    private fun pos() = (posMs + if (since > 0) System.currentTimeMillis() - since else 0L).coerceIn(0L, maxOf(0L, durMs))
+    private fun clockStart() { if (since == 0L) since = System.currentTimeMillis() }
+    private fun clockStop() { posMs = pos(); since = 0L }
+
     /** Bấm phát khi đang trò chuyện mà Elantra đã nói xong: nghe tiếp. */
     var onChatPlay: (() -> Unit)? = null
 
@@ -66,10 +74,11 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
                     .setMediaItem(m)
                     .setMediaMetadata(meta)
                     .setIsSeekable(false)
-                    .setDurationUs(C.TIME_UNSET)
+                    .setDurationUs(if (i == cur && !chat && durMs > 0) durMs * 1000 else C.TIME_UNSET)
                     .build()
             })
             b.setCurrentMediaItemIndex(index.coerceIn(0, items.lastIndex))
+            if (!chat && durMs > 0) b.setContentPositionMs(SimpleBasePlayer.PositionSupplier.getExtrapolating(pos(), if (since > 0) 1f else 0f))
         }
         return b.build()
     }
@@ -147,6 +156,7 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
     fun beginChat(item: MediaItem, status: String) {
         speaker.takeMedia()
         if (!chat) beforeChat = if (items.isNotEmpty()) items to index else null
+        durMs = 0; posMs = 0; since = 0
         chat = true
         mySession = -1
         items = listOf(item); index = 0
@@ -166,6 +176,8 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
         speaker.takeMedia() // giữ quyền phát suốt danh sách, nhạc khác không chen vào giữa các bài
         mySession = speaker.session + 1 // say() → begin() sẽ tăng session lên đúng giá trị này
         val text = textOf(item)
+        durMs = ReadTracker.estimateSec(text) * 1000L
+        posMs = 0; since = 0
         speaker.markNews() // đang đọc báo: bộ nghe nền nhận lệnh đúng giọng anh
         speaker.say(text)
     }
@@ -186,6 +198,7 @@ class SpeechPlayer(private val app: App, private val textOf: (MediaItem) -> Stri
             if (playWhenReady && mySession >= 0) { playWhenReady = false; mySession = -1; speaker.releaseMedia(); invalidateState() }
             return
         }
+        if (state == Speaker.State.PLAYING) clockStart() else clockStop()
         when (state) {
             Speaker.State.PAUSED -> playWhenReady = false
             Speaker.State.PLAYING -> playWhenReady = true

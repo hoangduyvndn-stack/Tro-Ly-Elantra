@@ -87,6 +87,8 @@ Field("do_dai", G_AI, "Độ dài câu trả lời", "1 đến 3 câu ngắn, v�
         Field("ranh_tay", G_VOICE, "Rảnh tay: trả lời xong tự nghe tiếp", "false", Type.BOOL),
 
         // ---- Trên xe ----
+        Field("ten_xe", G_CAR, "Tên xe (hiện trên Android Auto)", "Elantra CN7"),
+        Field("phien_ban_xe", G_CAR, "Phiên bản xe (dòng nhỏ dưới tên xe)", "N Line"),
         Field("tu_mo_khi_len_xe", G_CAR, "Tự mở app và chào khi kết nối Bluetooth xe", "true", Type.BOOL),
         Field("nhac_nho_khi_noi", G_CAR, "Nhạc tự nhỏ lại khi {ten} nói", "true", Type.BOOL),
 

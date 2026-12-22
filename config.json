@@ -1,8 +1,8 @@
 {
-  "versionCode": 35,
-  "versionName": "0.27.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.27.0.apk",
-  "notes": "Android Auto: mục Trò chuyện với Elantra có ảnh xe lớn (chọn ảnh xe của anh trong Cấu hình, mục Trên xe; mặc định là ảnh ELANTRA viền đỏ N Line).",
+  "versionCode": 36,
+  "versionName": "0.27.1",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.27.1.apk",
+  "notes": "Android Auto: ảnh thẻ xe có tên xe và phiên bản, dòng AI Assistant • tên xe, thanh tiến trình khi đọc bài, nút micro có sóng âm.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",
