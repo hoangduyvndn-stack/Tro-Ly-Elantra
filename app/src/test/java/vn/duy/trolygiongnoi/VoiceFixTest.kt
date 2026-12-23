@@ -131,3 +131,23 @@ class AddressFixTest {
         assertEquals("retry", Assistant.routeName("thử lại đi em"))
     }
 }
+
+class Fix0303Test {
+    @Test fun misheardNewsCommands() {
+        assertEquals("đọc tin số 1", VoiceProfile.commonMisheard("bật tivi số 1"))
+        assertEquals("đọc trọn bài", VoiceProfile.commonMisheard("đọc trọng bài"))
+        assertEquals("full", Assistant.routeName(VoiceProfile.commonMisheard("đọc trọng bài")))
+    }
+    @Test fun heavyJamWarningPerSegment() {
+        // Đoạn kẹt cứng 600 m phía trước: báo "kẹt nặng" để né, dù cả tuyến chỉ hơi đông
+        val sev = TrafficRules.judge(8_000.0, 1000.0, 900.0,
+            listOf(TrafficRules.Interval(1000.0, 1600.0, TrafficRules.Speed.JAM, severe = true)), speedKmh = 30.0)
+        assertTrue(sev.attentionHeavy)
+        // Đoạn "heavy" 1,9 km trên tuyến ngắn, chỉ chậm ~2 phút: không gọi là kẹt nặng
+        val mild = TrafficRules.judge(2_500.0, 420.0, 360.0, listOf(TrafficRules.Interval(300.0, 2192.0, TrafficRules.Speed.JAM)))
+        assertFalse(mild.attentionHeavy)
+        // Đoạn heavy dài 3 km trong phố (chậm thêm >3 phút riêng đoạn đó): báo kẹt nặng
+        val long = TrafficRules.judge(10_000.0, 1300.0, 1200.0, listOf(TrafficRules.Interval(1000.0, 4000.0, TrafficRules.Speed.JAM)), speedKmh = 30.0)
+        assertTrue(long.attentionHeavy)
+    }
+}

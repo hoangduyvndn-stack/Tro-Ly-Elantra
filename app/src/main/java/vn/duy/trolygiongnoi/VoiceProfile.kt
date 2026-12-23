@@ -134,7 +134,7 @@ class VoiceProfile(private val context: Context) {
 
     /** Sửa câu nhận được theo bảng nghe nhầm đã học. */
     fun correct(raw: String): String {
-        val text = fixWords(dialect(raw), wordFixes)
+        val text = fixWords(commonMisheard(dialect(raw)), wordFixes)
         if (corrections.isEmpty()) return text
         val f = Assistant.fold(text.lowercase()).trim()
         corrections[f]?.let { return it }
@@ -194,6 +194,13 @@ class VoiceProfile(private val context: Context) {
             "chi" to "(?!\\s+(phí|tiết|nhánh|tiêu|trả|cục|đoàn|hội|bộ|viện))",
         )
         private val WORD_SPLIT = Regex("(?<=[\\s,.?!])|(?=[\\s,.?!])")
+
+        /** Lỗi nghe nhầm hay gặp (từ Lịch sử của anh): "bật tivi số 1" = "đọc tin số 1", "đọc trọng bài" = "đọc trọn bài". */
+        private val MISHEARD = listOf(
+            Regex("(?i)(?<!\\p{L})(bật|bặt|bắt|đọc|độc)\\s+(ti\\s?vi|tv|tí vi)\\s+(số|thứ)(?!\\p{L})") to "đọc tin $3",
+            Regex("(?i)(?<!\\p{L})(đọc|nghe)\\s+(trọng|chọn|trộn)\\s+(cả\\s+)?bài(?!\\p{L})") to "$1 trọn $3bài",
+        )
+        fun commonMisheard(text: String): String = MISHEARD.fold(text) { t, (re, rep) -> re.replace(t, rep) }
 
         fun dialect(text: String): String {
             var out = text

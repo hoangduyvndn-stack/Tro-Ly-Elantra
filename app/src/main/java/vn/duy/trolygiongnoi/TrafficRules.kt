@@ -10,8 +10,16 @@ object TrafficRules {
     enum class Speed { NORMAL, SLOW, JAM }
     enum class Level { CLEAR, BUSY, LIGHT, HEAVY }
 
-    data class Interval(val startM: Double, val endM: Double, val speed: Speed) { val len get() = endM - startM }
-    data class Jam(val startM: Double, val endM: Double) { val len get() = endM - startM; val midM get() = (startM + endM) / 2 }
+    /** [severe] = Vietmap ghi mức "severe" (kẹt cứng), nặng hơn "heavy". */
+    data class Interval(val startM: Double, val endM: Double, val speed: Speed, val severe: Boolean = false) { val len get() = endM - startM }
+    /** [severeM]: số mét kẹt cứng trong đoạn; [extraS]: riêng đoạn này làm chậm thêm bao nhiêu giây (ước tính). */
+    data class Jam(val startM: Double, val endM: Double, val severeM: Double = 0.0, val extraS: Double = 0.0) {
+        val len get() = endM - startM; val midM get() = (startM + endM) / 2
+    }
+
+    /** Tốc độ ước tính (km/h) ở đoạn kẹt / kẹt cứng, để tính riêng từng đoạn làm chậm bao lâu. */
+    const val HEAVY_KMH = 18.0
+    const val SEVERE_KMH = 9.0
 
     data class Verdict(
         val level: Level,
@@ -56,6 +64,8 @@ pho_ngan_km = 3
 ngan_dong_phut = 3
 ngan_ket_phut = 5
 ngan_nang_phut = 10
+doan_nang_phut = 3
+doan_nang_cung_m = 300
 tam_xet_km = 30
 canh_bao_pho_km = 3
 canh_bao_quoc_lo_km = 5
@@ -79,12 +89,15 @@ gop_doan_m = 200"""
     fun spec(text: String) = Spec(parse(text))
 
     /** Gộp các đoạn kẹt cách nhau dưới [gap] mét, rồi bỏ đoạn ngắn hơn [minLen] mét. */
-    fun cleanJams(intervals: List<Interval>, gap: Double, minLen: Double): List<Jam> {
+    fun cleanJams(intervals: List<Interval>, gap: Double, minLen: Double, freeMs: Double = 0.0): List<Jam> {
         val out = mutableListOf<Jam>()
         for (i in intervals.filter { it.speed == Speed.JAM && it.len > 0 }.sortedBy { it.startM }) {
+            val v = (if (i.severe) SEVERE_KMH else HEAVY_KMH) / 3.6
+            val extra = if (freeMs > v) i.len / v - i.len / freeMs else 0.0
+            val sev = if (i.severe) i.len else 0.0
             val last = out.lastOrNull()
-            if (last != null && i.startM - last.endM < gap) out[out.lastIndex] = Jam(last.startM, maxOf(last.endM, i.endM))
-            else out += Jam(i.startM, i.endM)
+            if (last != null && i.startM - last.endM < gap) out[out.lastIndex] = Jam(last.startM, maxOf(last.endM, i.endM), last.severeM + sev, last.extraS + extra)
+            else out += Jam(i.startM, i.endM, sev, extra)
         }
         return out.filter { it.len >= minLen }
     }
@@ -104,7 +117,7 @@ gop_doan_m = 200"""
         // Chuyến dài chỉ xét phần phía trước trong tầm [tam_xet_km]: kẹt ở quá xa thì tới nơi có thể đã hết
         val windowEnd = if (longTrip) minOf(totalM, posM + s["tam_xet_km"] * 1000) else totalM
         val considered = (windowEnd - posM).coerceAtLeast(1.0)
-        val jams = cleanJams(intervals, s["gop_doan_m"], s["bo_doan_ngan_m"]).filter { it.endM > posM }
+        val jams = cleanJams(intervals, s["gop_doan_m"], s["bo_doan_ngan_m"], if (staticS > 0) totalM / staticS else 0.0).filter { it.endM > posM }
         val jamM = jams.sumOf { clip(it.startM, it.endM, posM, windowEnd) }
         val slowM = intervals.filter { it.speed == Speed.SLOW }.sumOf { clip(it.startM, it.endM, posM, windowEnd) }
         val jamPct = jamM / considered * 100
@@ -149,8 +162,12 @@ gop_doan_m = 200"""
         val att = jams.firstOrNull { it.startM - posM <= radius }
         val attDist = att?.let { (it.startM - posM).coerceAtLeast(0.0) } ?: 0.0
         val heavyLen = if (city) s["doan_nang_pho_m"] else s["doan_nang_m"]
-        // Chỉ nói "đoạn kẹt nặng" khi cả tuyến đang ở mức kẹt nặng
-        val attHeavy = att != null && level == Level.HEAVY && (att.len >= heavyLen || att.len >= totalM * s["doan_nang_pct"] / 100)
+        // Đoạn kẹt nặng phía trước (để anh né), xét riêng từng đoạn, không phụ thuộc mức cả tuyến:
+        //  - riêng đoạn đó làm chậm thêm từ 3 phút, hoặc
+        //  - có từ 300 m Vietmap ghi "kẹt cứng" (severe), hoặc
+        //  - cả tuyến đang kẹt nặng và đoạn đủ dài (như trước).
+        val attHeavy = att != null && (att.extraS >= s["doan_nang_phut"] * 60 || att.severeM >= s["doan_nang_cung_m"] ||
+            (level == Level.HEAVY && (att.len >= heavyLen || att.len >= totalM * s["doan_nang_pct"] / 100)))
 
         return Verdict(
             level = level, delayMin = delayMin, delayPct = delayPct.roundToInt(),

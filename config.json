@@ -1,8 +1,8 @@
 {
-  "versionCode": 42,
-  "versionName": "0.30.2",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.30.2.apk",
-  "notes": "Mức kẹt xe theo bảng anh chốt: tuyến dưới 3 km chỉ tính phút chậm (đông 3, kẹt 5, nặng 10 phút); từ 3 km cần đủ % và phút. Đoạn kẹt dài mà chậm ít chỉ báo \"hơi đông\"; chỉ nói \"đoạn kẹt nặng\" khi cả tuyến kẹt nặng.",
+  "versionCode": 43,
+  "versionName": "0.30.3",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.30.3.apk",
+  "notes": "VnExpress đọc trọn bài (trước chỉ lấy được câu mở đầu). Bài chỉ có video, ít chữ thì không lưu. Cảnh báo đoạn kẹt nặng phía trước xét riêng từng đoạn (đoạn đó tự làm chậm từ 3 phút, hoặc có từ 300 m kẹt cứng). Hiểu \"bật tivi số 1\" = đọc tin số 1, \"đọc trọng bài\" = đọc trọn bài.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",

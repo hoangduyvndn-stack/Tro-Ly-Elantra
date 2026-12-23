@@ -294,7 +294,7 @@ class Traffic(private val app: App) {
         val road = roadAt(t, j)?.let { " ở $it" } ?: ""
         val len = TrafficRules.distText(j.len)
         // Cả tuyến chỉ hơi đông (chậm ít) thì gọi là "đoạn xe đông", không gọi là kẹt
-        val what = if (v.level < TrafficRules.Level.LIGHT) "đoạn xe đông" else "đoạn kẹt"
+        val what = if (v.attentionHeavy) "đoạn kẹt nặng" else if (v.level < TrafficRules.Level.LIGHT) "đoạn xe đông" else "đoạn kẹt"
         return if (v.attentionDistM < 150) " Chú ý, {goi} đang vào $what$road, dài khoảng $len.".let { AppConfig.fill(it) }
         else if (v.attentionHeavy) AppConfig.fill(" Chú ý, còn khoảng ${TrafficRules.distText(v.attentionDistM)} nữa là tới đoạn kẹt nặng$road, dài khoảng $len.")
         else AppConfig.fill(" Còn khoảng ${TrafficRules.distText(v.attentionDistM)} nữa có $what$road, dài khoảng $len.")
@@ -746,7 +746,7 @@ class Traffic(private val app: App) {
                 val speed = when (lv) { "moderate" -> Speed.SLOW; "heavy", "severe" -> Speed.JAM; else -> continue }
                 val len = cum[b] - cum[a]
                 if (len <= 0) continue
-                intervals += Interval(cum[a], cum[b], speed)
+                intervals += Interval(cum[a], cum[b], speed, severe = lv == "severe")
                 val v = (BAND_KMH[lv] ?: continue) / 3.6
                 if (v < avg) extra += len / v - len / avg
             }

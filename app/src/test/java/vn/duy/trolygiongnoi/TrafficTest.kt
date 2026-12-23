@@ -86,7 +86,6 @@ class TrafficRulesTest {
         val jam = listOf(Interval(5_000.0, 6_200.0, Speed.JAM))
         assertNull(TrafficRules.judge(12_000.0, 1500.0, 1400.0, jam, speedKmh = 30.0).attention) // phố: 3 km
         val hw = TrafficRules.judge(120_000.0, 6800.0, 4900.0, jam, speedKmh = 90.0) // cao tốc: 8 km, cả tuyến kẹt nặng (chậm 31 phút)
-        assertTrue(!TrafficRules.judge(120_000.0, 5000.0, 4900.0, jam, speedKmh = 90.0).attentionHeavy) // chậm ít: không nói kẹt nặng
         assertNotNull(hw.attention); assertTrue(hw.attentionHeavy); assertEquals(5000.0, hw.attentionDistM, 1.0)
     }
 

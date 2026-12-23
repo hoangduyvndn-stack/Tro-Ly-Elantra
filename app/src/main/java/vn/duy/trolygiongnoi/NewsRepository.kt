@@ -140,21 +140,25 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
                     async {
                         sem.withPermit {
                             val known = oldByLink[item.link]
-                            val result = if (known != null && known.body.isNotBlank()) {
+                            // Bài đã lưu mà nội dung quá ngắn (lấy thiếu ở bản cũ): tải lại
+                            val result = if (known != null && known.body.length >= SHORT_BODY) {
                                 // Bài đã có trong kho: giữ nội dung, thẻ chủ đề, tóm tắt và giờ thấy lần đầu
                                 item.copy(body = known.body, time = minOf(known.time.takeIf { it > 0 } ?: item.time, item.time),
                                     cats = known.cats, tags = known.tags, digest = known.digest, aiTagged = known.aiTagged)
                             } else {
                                 val (body, pageTime) = runCatching { fetchBody(item.link) }.getOrDefault("" to null)
-                                item.copy(body = body.ifBlank { item.summary }, time = pageTime ?: item.time)
+                                if (body == VIDEO_ONLY) null // bài chủ yếu là video, ít chữ: không lưu
+                                else item.copy(body = body.ifBlank { item.summary }, time = pageTime ?: item.time)
                             }
                             synchronized(this@NewsRepository) { done++ }
                             _status.value = Status.Loading(done, merged.size)
-                            NewsTags.withKeywords(result)
+                            result?.let { NewsTags.withKeywords(it) }
                         }
                     }
                 }.awaitAll()
-            }.filter { it.body.isNotBlank() || it.title.isNotBlank() }
+            }.filterNotNull().filter { it.body.isNotBlank() || it.title.isNotBlank() }
+            val videoLinks = merged.map { it.link }.toSet() - full.map { it.link }.toSet()
+            if (videoLinks.isNotEmpty()) AiLog.add("Tin tức", "bỏ ${videoLinks.size} bài chỉ có video", videoLinks.take(5).joinToString(" | "))
             // Giữ thứ tự xen kẽ các báo (mỗi báo đã xếp mới nhất trước), không dồn một báo lên đầu
 
             if (full.isEmpty()) {
@@ -271,30 +275,49 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
     }
 
     /** Tải nội dung bài; kèm giờ đăng ghi trong trang (nếu có) để xếp "mới nhất" cho đúng. */
-    private fun fetchBody(url: String): Pair<String, Long?> {
-        val doc = Jsoup.parse(get(url).body(), url)
+    private fun fetchBody(url: String): Pair<String, Long?> = extractBody(get(url).body(), url)
+
+    /** Lấy thân bài từ HTML (tách riêng để kiểm thử với trang thật đã lưu). */
+    internal fun extractBody(html: String, url: String): Pair<String, Long?> {
+        val doc = Jsoup.parse(html, url)
         val pageTime = doc.selectFirst("meta[property=article:published_time], meta[itemprop=datePublished], meta[name=pubdate], meta[name=publishdate], time[datetime]")
             ?.let { it.attr("content").ifBlank { it.attr("datetime") } }?.let { parseDateOrNull(it) }
             ?.takeIf { it <= System.currentTimeMillis() + 3_600_000 }
+        val video = hasVideo(doc, url) // xem trước khi bỏ thẻ video/iframe
         doc.select(JUNK_TAGS).remove()
-        doc.select("[class~=$JUNK_ATTR], [id~=$JUNK_ATTR]").remove()
+        // Bỏ khối quảng cáo/liên quan, nhưng không bỏ chính khung thân bài (VnExpress đặt class "block_ads_connect" lên thân bài)
+        val bodySelectors = RemoteConfig.rules.articleSelectors + ARTICLE_SELECTORS
+        doc.select("[class~=$JUNK_ATTR], [id~=$JUNK_ATTR]")
+            .filterNot { el -> bodySelectors.any { sel -> runCatching { el.`is`(sel) }.getOrDefault(false) } }
+            .forEach { it.remove() }
         RemoteConfig.rules.junkSelectors.forEach { sel -> runCatching { doc.select(sel).remove() } }
         doc.select("[style*=display:none], [hidden], [aria-hidden=true]").remove()
         val container = (RemoteConfig.rules.articleSelectors + ARTICLE_SELECTORS)
             .firstNotNullOfOrNull { runCatching { doc.selectFirst(it) }.getOrNull() }
             ?: bestContainer(doc)
             ?: return "" to pageTime
-        val paragraphs = container.select("p").ifEmpty { listOf(container) }
-            .map { clean(it.text()) }
+        // Đoạn mở đầu (sapo) nằm ngoài thân bài ở VnExpress
+        val sapo = doc.selectFirst("p.description, p.short_intro, h2.description, div.sapo, h2.sapo")?.let { clean(it.text()) }.orEmpty()
+        val paragraphs = (listOfNotNull(sapo.takeIf { it.length >= 40 }) + container.select("p").ifEmpty { listOf(container) }.map { it.text() }).asSequence()
+            .map { clean(it) }
             .map { it.replace(TITLE_JUNK, "").trim() }
+            .distinct()
             .filter { p -> p.length >= 40 && !isAdParagraph(p) && !BYLINE.containsMatchIn(p) }
         val text = StringBuilder()
         for (p in paragraphs) {
             if (text.length + p.length > MAX_BODY) break
             text.append(p).append('\n')
         }
-        return cleanBody(text.toString()) to pageTime
+        val body = cleanBody(text.toString())
+        if (body.length < VIDEO_MAX_TEXT && video) return VIDEO_ONLY to pageTime
+        return body to pageTime
     }
+
+    /** Trang có video chính (thẻ video, YouTube, khung video của báo, hoặc báo cho biết đây là bài video). */
+    private fun hasVideo(doc: Document, url: String): Boolean =
+        url.contains("video.", true) || url.contains("/video/", true) ||
+            doc.selectFirst("meta[property=og:type][content*=video], meta[property=og:video], meta[property=og:video:url]") != null ||
+            doc.selectFirst("video, iframe[src*=youtube], iframe[src*=player], [class*=box_embed_video], [class*=video-player], [data-component-type=video]") != null
 
     /** Khối nào có nhiều chữ trong thẻ <p> nhất thì coi là thân bài. */
     private fun bestContainer(doc: Document): Element? =
@@ -354,7 +377,7 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
         private const val UA = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 
         private const val JUNK_TAGS =
-            "script, style, noscript, iframe, ins, aside, nav, footer, header, form, button, svg, video, audio, figure, figcaption, table.picture, .box-tinlienquan"
+            "script, style, noscript, iframe, ins, aside, nav, footer, header, form, button, svg, video, audio, figure, figcaption, table.picture, table.tplCaption, .box-tinlienquan"
 
         /** Regex lớp/id của khối quảng cáo, tài trợ, tin liên quan, chia sẻ... */
         private const val JUNK_ATTR =
@@ -380,10 +403,16 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
             RegexOption.IGNORE_CASE,
         )
 
+        /** Bài dưới ngần này ký tự mà có video: coi là bài video, không lưu. */
+        private const val VIDEO_MAX_TEXT = 600
+        /** Nội dung đã lưu ngắn hơn ngần này: lần cập nhật sau tải lại. */
+        private const val SHORT_BODY = 300
+        private const val VIDEO_ONLY = "\u0000video"
+
         private val ARTICLE_SELECTORS = listOf(
             "div.knc-content",                 // GenK, Autopro (VCCorp)
             "div.detail-cmain", "div#ContentDetail", "div.contentdetail",
-            "article.fck_detail",              // VnExpress
+            "article.fck_detail", "div.fck_detail", // VnExpress (trang cho điện thoại dùng div)
             "div.detail-content",              // Tuổi Trẻ, Thanh Niên, Người Lao Động
             "div.singular-content",            // Dân Trí
             "div.the-article-body",            // Znews
