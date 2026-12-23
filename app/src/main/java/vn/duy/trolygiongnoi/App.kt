@@ -75,6 +75,19 @@ class App : Application() {
         wake.speechProbe = { speaker.recentSpeech(12_000).ifBlank { null } }
         wake.speakingProbe = { speaker.state == Speaker.State.PLAYING }
         wake.newsProbe = { speaker.readingNews }
+        NavAudio.init(this, speaker)
+        // Micro nền chỉ mở khi đang đọc báo (nghe lệnh đúng giọng anh, "dừng lại"); đọc xong thì tắt
+        speaker.observers += object : Speaker.Listener {
+            private val main = android.os.Handler(android.os.Looper.getMainLooper())
+            private val stop = Runnable { if (!speaker.readingNews) WakeService.stop(this@App) }
+            override fun onStateChanged(state: Speaker.State) {
+                if (speaker.readingNews && AppConfig.bool("nghe_khi_doc_bao") &&
+                    checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    main.removeCallbacks(stop)
+                    if (!wake.isRunning) WakeService.start(this@App)
+                } else if (wake.isRunning) { main.removeCallbacks(stop); main.postDelayed(stop, 4000) }
+            }
+        }
         runCatching { NetworkWatcher(this).start() }
     }
 

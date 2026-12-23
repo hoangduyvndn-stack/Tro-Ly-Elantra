@@ -74,8 +74,6 @@ Field("do_dai", G_AI, "Độ dài câu trả lời", "1 đến 3 câu ngắn, v�
         Field("tu_lay_tin", G_NEWS, "Tự lấy tin mới khi mở app", "true", Type.BOOL),
 
         // ---- Giọng nói ----
-        Field("goi_bang_giong", G_VOICE, "Gọi bằng giọng nói (“{ten} ơi”)", "true", Type.BOOL,
-            "Nói “Stop {ten}” hoặc “{ten} tắt” để huỷ khi gọi nhầm"),
         Field("chi_giong_chu", G_VOICE, "Chỉ giọng chủ nhà mới gọi được", "true", Type.BOOL),
         Field("do_nghiem_giong", G_VOICE, "Độ nghiêm khi nhận giọng (1–10)", "5", Type.NUMBER,
             "Cao = người khác khó gọi nhầm, nhưng đôi khi phải gọi lại"),

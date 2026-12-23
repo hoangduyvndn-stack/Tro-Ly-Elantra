@@ -123,6 +123,7 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
 
     /** Bắt đầu một câu trả lời mới. [streaming] = true nếu văn bản sẽ còn được thêm vào. */
     fun begin(streaming: Boolean) {
+        clearOtherPause(); held = null
         session++
         news = pendingNews; pendingNews = false
         stopInternal()
@@ -163,6 +164,7 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
     }
 
     fun cancel() {
+        clearOtherPause(); held = null
         session++
         news = false; pendingNews = false
         stopInternal()
@@ -177,7 +179,64 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
     private var pendingNews = false
     /** Đánh dấu lời sắp đọc (hoặc luồng đang mở) là đọc báo. */
     fun markNews() { if (state == State.PLAYING && streamOpen) news = true else pendingNews = true }
-    val readingNews get() = news && state == State.PLAYING
+    val readingNews get() = news && (state == State.PLAYING || held != null)
+
+    // ---- Hỏi xen giữa bài: giữ chỗ đang đọc, trả lời, rồi đọc tiếp từ câu bị ngắt ----
+    private data class Held(val sentences: List<String>, val index: Int, val news: Boolean, val streamOpen: Boolean)
+    private var held: Held? = null
+
+    /** Tạm dừng và nhớ chỗ đang đọc (để trả lời câu hỏi xen). */
+    fun hold(): Boolean {
+        if (held != null) return true
+        if (sentences.isEmpty() || (state != State.PLAYING && state != State.PAUSED)) return false
+        clearOtherPause()
+        held = Held(sentences.toList(), index, news, streamOpen)
+        if (state == State.PLAYING) pause()
+        return true
+    }
+
+    /** Không trả lời gì: đọc tiếp bài như cũ. */
+    fun resumeHeld() {
+        val h = held ?: return
+        held = null
+        restore(h)
+        if (state == State.PAUSED) resume() else { setState(State.PLAYING); whenReady { speakCurrent() } }
+    }
+
+    /** Nói câu trả lời xen vào, xong tự đọc tiếp bài từ câu bị ngắt. */
+    fun interject(text: String) {
+        if (held == null && !hold()) { say(text); return }
+        val parts = splitSentences(text)
+        if (parts.isEmpty()) { resumeHeld(); return }
+        stopInternal()
+        sentences.clear(); sentences += parts
+        index = 0; streamOpen = false
+        setState(State.PLAYING)
+        whenReady { speakCurrent() }
+    }
+
+    private fun restore(h: Held) {
+        stopInternal()
+        sentences.clear(); sentences += h.sentences
+        index = h.index.coerceAtMost(h.sentences.size); news = h.news; streamOpen = h.streamOpen
+    }
+
+    /** Nghe lại: lùi [n] câu (tính cả câu đang đọc dở) rồi đọc tiếp từ đó. */
+    fun rewind(n: Int) {
+        held?.let { h -> held = null; restore(h) }
+        if (sentences.isEmpty()) return
+        stopInternal()
+        index = (index - n).coerceAtLeast(0)
+        setState(State.PLAYING)
+        whenReady { speakCurrent() }
+    }
+
+    /** Phần bài đã đọc tới (kèm vài câu sắp đọc), để trả lời câu hỏi theo đúng bài. */
+    fun readSoFar(maxChars: Int = 6000): String {
+        val src = held?.let { it.sentences to it.index } ?: (sentences.toList() to index)
+        val text = src.first.take((src.second + 3).coerceAtMost(src.first.size)).joinToString(" ")
+        return if (text.length > maxChars) text.takeLast(maxChars) else text
+    }
 
     fun restart() {
         if (sentences.isEmpty()) return
@@ -202,7 +261,11 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
         if (state != State.PLAYING) return
         if (index >= sentences.size) {
             speaking = false
-            if (!streamOpen) setState(State.IDLE)
+            if (!streamOpen) {
+                val h = held
+                if (h != null) { held = null; restore(h); speakCurrent(); return } // trả lời xong: đọc tiếp bài
+                setState(State.IDLE)
+            }
             return
         }
         val text = sentences[index]
@@ -242,7 +305,22 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
     @Volatile var mediaOwner = false
         private set
     private var mediaFocus: android.media.AudioFocusRequest? = null
-    private var pausedByFocus = false
+
+    // ---- Nhường tiếng cho app khác (cảnh báo của VietMap…): dừng đọc, tiếng đó tắt thì 2 giây sau đọc tiếp ----
+    private var otherPaused = false
+    private val resumeOther = Runnable {
+        if (otherPaused && state == State.PAUSED && !NavAudio.active) { otherPaused = false; resume() }
+    }
+    fun pauseForOther(why: String) {
+        main.removeCallbacks(resumeOther)
+        if (state == State.PLAYING) { otherPaused = true; pause() }
+    }
+    fun resumeAfterOther() {
+        if (!otherPaused) return
+        main.removeCallbacks(resumeOther)
+        main.postDelayed(resumeOther, 2000)
+    }
+    private fun clearOtherPause() { otherPaused = false; main.removeCallbacks(resumeOther) }
 
     fun takeMedia() {
         if (!mediaOwner) { mediaOwner = true; tts?.setAudioAttributes(mediaAttrs) }
@@ -260,7 +338,6 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
     fun releaseMedia() {
         mediaFocus?.let { runCatching { audioManager.abandonAudioFocusRequest(it) } }
         mediaFocus = null
-        pausedByFocus = false
         if (mediaOwner) { mediaOwner = false; tts?.setAudioAttributes(attrs) }
     }
 
@@ -272,9 +349,10 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
                 pause()
                 releaseMedia()
             }
+            // App bản đồ (VietMap…) xin nói tạm: dừng, nói xong thì 2 giây sau đọc tiếp
             android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if (state == State.PLAYING) { pausedByFocus = true; pause() }
-            android.media.AudioManager.AUDIOFOCUS_GAIN -> if (pausedByFocus) { pausedByFocus = false; resume() }
+            android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> pauseForOther("app khác xin phát")
+            android.media.AudioManager.AUDIOFOCUS_GAIN -> resumeAfterOther()
         }
     }
 
@@ -286,7 +364,15 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
         val req = android.media.AudioFocusRequest.Builder(
             if (exclusive) android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
             else android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
-        ).setAudioAttributes(attrs).build()
+        ).setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener({ change ->
+                when (change) {
+                    android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                    android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if (!exclusive) pauseForOther("app khác xin phát")
+                    android.media.AudioManager.AUDIOFOCUS_GAIN -> resumeAfterOther()
+                }
+            }, main)
+            .build()
         runCatching { audioManager.requestAudioFocus(req) }
         focus = req
     }
@@ -300,7 +386,7 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
         if (state == s) return
         if (mediaOwner) {
             if (s == State.PLAYING) takeMedia()
-        } else if (s == State.PLAYING) requestFocus() else abandonFocus()
+        } else if (s == State.PLAYING) requestFocus() else if (!otherPaused) abandonFocus() // đang nhường VietMap: giữ chỗ để biết lúc nó nói xong
         state = s
         listener?.onStateChanged(s)
         observers.forEach { it.onStateChanged(s) }
@@ -317,13 +403,33 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
         /** Mã giọng nữ tiếng Việt thường gặp trong Google TTS (ưu tiên theo thứ tự). */
         private val PREFERRED_FEMALE = listOf("vi-vn-x-gft", "vi-vn-x-vic", "vi-vn-x-vie")
 
+        private val GROUPED = Regex("(?<![\\d.,])(\\d{1,3}([.,])\\d{3}(?:\\2\\d{3})*)(?:([.,])(\\d+))?(?![\\d])")
+
+        /**
+         * Số có dấu phân cách hàng nghìn (1.000.000, 1,200, 2.500,5) đọc liền một số, không ngắt ở dấu chấm/phẩy.
+         * Số thập phân kiểu Việt (1,5; 3,75) giữ nguyên để đọc "một phẩy năm".
+         */
+        fun speakableNumbers(text: String): String = GROUPED.replace(text) { m ->
+            val sep = m.groupValues[2]
+            val dec = m.groupValues[3]
+            val digits = m.groupValues[1].replace(sep, "")
+            when {
+                dec.isEmpty() -> digits
+                dec != sep -> digits + "," + m.groupValues[4]  // 2.500,5 → 2500,5
+                else -> m.value                                // không rõ dạng, để nguyên
+            }
+        }
+
         fun splitSentences(text: String): List<String> {
-            val clean = text.replace(Regex("\\s+"), " ").trim()
+            val clean = speakableNumbers(text.replace(Regex("\\s+"), " ").trim())
             if (clean.isEmpty()) return emptyList()
             val out = mutableListOf<String>()
             val sb = StringBuilder()
-            for (ch in clean) {
+            for ((i, ch) in clean.withIndex()) {
                 sb.append(ch)
+                // dấu chấm/hai chấm giữa hai chữ số (3.5, 10:30) không phải hết câu
+                val inNumber = (ch == '.' || ch == ':' || ch == ',') && i > 0 && clean[i - 1].isDigit() && clean.getOrNull(i + 1)?.isDigit() == true
+                if (inNumber) continue
                 if ((ch == '.' || ch == '!' || ch == '?' || ch == ';' || ch == ':' || ch == '…') && sb.length > 20) {
                     out += sb.toString().trim(); sb.clear()
                 } else if (sb.length > 350 && ch == ',') {

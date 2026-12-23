@@ -320,6 +320,14 @@ class NewsRepository(private val context: Context, private val prefs: Prefs) {
 
     private fun sourceName(url: String): String {
         val host = runCatching { URI(url).host }.getOrNull().orEmpty().removePrefix("www.")
+        // VnExpress có nhiều chuyên mục: ghi rõ chuyên mục để gắn đúng loại tin (xe, phim)
+        if (host.contains("vnexpress")) {
+            val path = runCatching { URI(url).path }.getOrNull().orEmpty()
+            when {
+                path.contains("oto-xe-may") -> return "VnExpress Xe"
+                path.contains("phim") || path.contains("giai-tri") -> return "VnExpress Phim"
+            }
+        }
         return KNOWN_NAMES.entries.firstOrNull { host.contains(it.key) }?.value
             ?: host.substringBefore('.').replaceFirstChar { it.uppercase() }
     }

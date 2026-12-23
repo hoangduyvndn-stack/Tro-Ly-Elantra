@@ -230,7 +230,6 @@ class ConfigActivity : Activity() {
 
     private fun save(silent: Boolean = false) {
         AppConfig.save(inputs.mapValues { it.value() })
-        if (AppConfig.bool("goi_bang_giong")) WakeService.start(this) else WakeService.stop(this)
         // Hội thoại AI tự làm mới với prompt mới ở câu hỏi kế tiếp (theo AppConfig.version)
         if (!silent) {
             Toast.makeText(this, "Đã lưu cấu hình", Toast.LENGTH_SHORT).show()

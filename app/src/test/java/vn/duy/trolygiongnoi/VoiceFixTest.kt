@@ -1,0 +1,67 @@
+package vn.duy.trolygiongnoi
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VoiceFixTest {
+    @Test fun centralDialectBecomesStandard() {
+        assertEquals("Đường đâu đang kẹt vậy em", VoiceProfile.dialect("Đường mô đang kẹt rứa em"))
+        assertEquals("Sao giờ chưa có tin mới", VoiceProfile.dialect("Răng chừ chưa có tin mới"))
+        assertEquals("hôm nay có tin gì hay không", VoiceProfile.dialect("bựa ni có tin chi hay không"))
+        assertEquals("đọc tin thứ nhất", VoiceProfile.dialect("đọc tin thứ nhứt"))
+        // chữ phổ thông trùng âm giữ nguyên
+        assertEquals("tin xe mô tô mới", VoiceProfile.dialect("tin xe mô tô mới"))
+        assertEquals("chi phí đổ xăng", VoiceProfile.dialect("chi phí đổ xăng"))
+        assertEquals("tin tức", VoiceProfile.dialect("tin tức"))
+    }
+
+    @Test fun learnsRepeatedWordMistakes() {
+        val pairs = listOf(
+            "đọc tin số ba" to "đọc tinh số ba",
+            "tin tiếp theo" to "tinh tiếp theo",
+            "tìm tin khác" to "tìm tin khác",
+            "tóm tắt tin số hai" to "tóm tắt tin số hai",
+            "dừng lại" to "giừng lại", // sai một lần: chưa đủ để sửa
+        )
+        val fix = VoiceProfile.learnWordFixes(pairs)
+        assertEquals("tin", fix["tinh"])
+        assertFalse(fix.containsKey("giừng"))
+        assertEquals("Đọc tin số hai", VoiceProfile.fixWords("Đọc tinh số hai", fix))
+        assertEquals("tin, mới", VoiceProfile.fixWords("tinh, mới", fix))
+    }
+
+    @Test fun alignmentHandlesDroppedWords() {
+        // nói nhanh nuốt chữ "số": vẫn ghép đúng chữ "tinh" với "tin"
+        val subs = VoiceProfile.substitutions("đọc tin số ba", "đọc tinh ba")
+        assertTrue(subs.contains("tinh" to "tin"))
+        assertEquals(1, subs.size)
+    }
+}
+
+class ReadingFixTest {
+    @Test fun thousandsSeparatorsReadAsOneNumber() {
+        assertEquals("giá 740000000 đồng", Speaker.speakableNumbers("giá 740.000.000 đồng"))
+        assertEquals("có 1200 người", Speaker.speakableNumbers("có 1,200 người"))
+        assertEquals("tăng 2500,5 tỷ", Speaker.speakableNumbers("tăng 2.500,5 tỷ"))
+        assertEquals("lãi suất 1,5%", Speaker.speakableNumbers("lãi suất 1,5%"))
+        assertEquals("năm 2026", Speaker.speakableNumbers("năm 2026"))
+        val s = Speaker.splitSentences("Mẫu xe mới có giá bán 1.000.000.000 đồng tại đại lý. Bản cao cấp 3.5 tỷ.")
+        assertEquals(2, s.size)
+        assertTrue(s[0].contains("1000000000"))
+    }
+
+    @Test fun midArticleQuestionsAndReplay() {
+        assertTrue(ArticleAsk.isQuestion("giá xe đó có giá bao nhiêu"))
+        assertTrue(ArticleAsk.isQuestion("xe đó ra mắt khi nào"))
+        assertTrue(ArticleAsk.isQuestion("giá xe đó răng rứa"))
+        assertFalse(ArticleAsk.isQuestion("dừng lại"))
+        assertTrue(ArticleAsk.isReplay("đọc lại đoạn vừa rồi"))
+        assertTrue(ArticleAsk.isReplay("anh chưa nghe rõ"))
+        assertFalse(ArticleAsk.isReplay("đọc lại từ đầu"))
+        // câu điều khiển tin vẫn là lệnh tin, không bị coi là câu hỏi về bài
+        assertEquals("Tin tiếp theo", WakeEngine.newsCommand("tin tiếp theo", ""))
+        assertTrue(WakeEngine.newsCommand("giá xe đó bao nhiêu vậy", "")!!.startsWith(WakeEngine.ASK_MARK))
+    }
+}

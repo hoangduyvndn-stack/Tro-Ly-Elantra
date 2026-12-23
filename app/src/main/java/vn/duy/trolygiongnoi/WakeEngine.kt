@@ -95,11 +95,13 @@ class WakeEngine(private val context: Context, private val voice: VoiceProfile, 
         decoder.execute {
             try {
                 val head = if (samples.size > SR * 5) samples.copyOf(SR * 5) else samples
-                val text = runCatching { asr.transcribe(head) }.getOrElse { Log.e(TAG, "asr", it); "" }
+                val text = voice.correct(runCatching { asr.transcribe(head) }.getOrElse { Log.e(TAG, "asr", it); "" })
                 if (text.isBlank()) return@execute
                 lastHeard = text
                 var newsCmd = false
-                val hit = WakeMatcher.find(text, voice.wakeAliases)
+                // Tiếng dẫn đường (VietMap) vừa phát: không phải anh ra lệnh
+                if (NavAudio.quiet(samples.size * 1000L / SR + 1500)) { Log.i(TAG, "bỏ qua câu trùng tiếng dẫn đường: $text"); return@execute }
+                val hit = (if (WAKE_WORDS) WakeMatcher.find(text, voice.wakeAliases) else null)
                     ?: if (speakingProbe?.invoke() == true && text.split(' ').size <= 7 && Assistant.isStop(text) &&
                         !Assistant.fold(speechProbe?.invoke().orEmpty().lowercase()).contains(Assistant.fold(text.lowercase()))
                     ) WakeMatcher.Hit(0, 0, stop = true, command = HUSH_MARK) // đang đọc mà anh nói "dừng lại" thì dừng rồi nghe, không cần gọi tên
@@ -196,7 +198,7 @@ class WakeEngine(private val context: Context, private val voice: VoiceProfile, 
                 if (rec == null || needReinit) {
                     needReinit = false
                     viet = asr.isInstalled() && runCatching { ensureVad() }.onFailure { Log.e(TAG, "vad", it) }.isSuccess
-                    if (!viet && spotter == null) {
+                    if (!viet && spotter == null && WAKE_WORDS) {
                         spotter = runCatching { ensureKws() }.getOrElse { Log.e(TAG, "kws init", it); running = false; return }
                     }
                     if (rec == null) {
@@ -209,7 +211,7 @@ class WakeEngine(private val context: Context, private val voice: VoiceProfile, 
                         rec.startRecording()
                     }
                     stream?.release(); stream = null
-                    if (!viet) stream = spotter!!.createStream(keywordSpec())
+                    if (!viet && spotter != null) stream = spotter.createStream(keywordSpec())
                     vad?.reset()
                 }
                 val n = rec.read(buf, 0, buf.size)
@@ -222,6 +224,7 @@ class WakeEngine(private val context: Context, private val voice: VoiceProfile, 
                     while (!v.empty()) { val seg = v.front(); v.pop(); onSegment(seg.samples) }
                     continue
                 }
+                if (!WAKE_WORDS) continue // không còn gọi tên: thiếu bộ nghe tiếng Việt thì thôi
                 val sp = spotter ?: continue
                 val s = stream ?: continue
                 s.acceptWaveform(f, SR)
@@ -272,6 +275,11 @@ class WakeEngine(private val context: Context, private val voice: VoiceProfile, 
     companion object {
         private const val HUSH_MARK = "\u0000hush"
 
+        /** Anh bỏ gọi "Elantra ơi" / "Stop Elantra" (bản 0.29): micro nền chỉ mở khi đang đọc báo. */
+        const val WAKE_WORDS = false
+        /** Đánh dấu câu hỏi về bài đang đọc (trả lời xen rồi đọc tiếp). */
+        const val ASK_MARK = "\u0001"
+
         /**
          * Đang đọc báo mà nghe được một câu: nếu là câu lệnh rõ ràng (không phải câu trò chuyện)
          * và không phải tiếng loa đọc lại thì trả về câu lệnh, ngược lại null.
@@ -285,7 +293,9 @@ class WakeEngine(private val context: Context, private val voice: VoiceProfile, 
             if (words.size !in 2..14) return null
             val spoken = Assistant.fold(recentSpeech.lowercase()).split(Regex("[^a-z0-9]+")).toSet()
             if (words.count { it in spoken } >= words.size * 0.7) return null // tiếng loa của chính mình
-            if (Assistant.routeName(text, newsMode = true) !in NEWS_ROUTES) return null
+            if (ArticleAsk.isReplay(text)) return ASK_MARK + text.trim() // "đọc lại đoạn vừa rồi"
+            if (Assistant.routeName(text, newsMode = true) !in NEWS_ROUTES)
+                return if (ArticleAsk.isQuestion(text)) ASK_MARK + text.trim() else null // hỏi về bài đang đọc
             return Assistant.capitalizeFirst(text.trim())
         }
         private const val TAG = "Wake"

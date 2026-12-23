@@ -216,10 +216,10 @@ class MainActivity : Activity(), Speaker.Listener {
         updater = Updater(this)
         RemoteConfig.loadCached(this)
         applyUiTexts()
-        if (AppConfig.bool("goi_bang_giong") && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            WakeService.start(this)
-            app.asr.ensure(app.scope) { app.wake.reload() } // tải bộ nghe tiếng Việt (~60 MB, một lần)
-        }
+        // Bỏ gọi "Elantra ơi": micro nền không chạy suốt nữa, chỉ bật khi đang đọc báo (App tự bật/tắt)
+        if (!app.speaker.readingNews) WakeService.stop(this)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            app.asr.ensure(app.scope) { app.wake.reload() } // bộ nghe tiếng Việt (~60 MB, một lần) để nghe lệnh khi đọc báo
         if (intent?.getBooleanExtra(EXTRA_WAKE, false) == true) btnMic.post { onWakeKeyword(WakeEngine.Kind.WAKE, intent?.getStringExtra(EXTRA_COMMAND).orEmpty(), beep = false) }
         else if (intent?.getBooleanExtra(Car.EXTRA_FROM_CAR, false) == true) greetCar()
         else if (savedInstanceState == null && AppConfig.bool("chao_khi_mo")) {
@@ -418,6 +418,9 @@ class MainActivity : Activity(), Speaker.Listener {
 
     // ---------------- Nhận giọng nói ----------------
 
+    private var listenStart = 0L
+    private var navRetry = 0
+
     private fun startListening() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_AUDIO); return
@@ -445,6 +448,7 @@ class MainActivity : Activity(), Speaker.Listener {
             }
         app.wake.pause() // nhường micro cho bộ nhận giọng
         app.speaker.requestFocus(exclusive = true) // tạm dừng nhạc để nghe rõ
+        listenStart = System.currentTimeMillis()
         recognizer?.startListening(intent)
         setListening(true)
         txtHint.text = AppConfig.text("ui_dang_nghe")
@@ -513,6 +517,13 @@ class MainActivity : Activity(), Speaker.Listener {
             val raw = all.firstOrNull().orEmpty()
             var text = app.voice.correct(raw)
             txtHint.text = AppConfig.text("ui_goi_y")
+            // VietMap nói chen lúc đang nghe: không coi là lệnh của anh, 2 giây sau nghe lại
+            if (NavAudio.heardSince(listenStart) && navRetry < 2) {
+                navRetry++
+                AiLog.add("Âm thanh dẫn đường", "bỏ câu nghe được lúc VietMap đang nói: $raw")
+                btnMic.postDelayed({ startListening() }, 2000); return
+            }
+            navRetry = 0
             // Câu bắt đầu bằng tên (Google hay viết "Elantra" thành "anh lên cha"...): bỏ tên, giữ phần lệnh
             WakeMatcher.find(text, app.voice.wakeAliases)?.takeIf { it.start <= 1 }?.let { h ->
                 if (h.stop) { stopSession(); return }
@@ -608,8 +619,7 @@ class MainActivity : Activity(), Speaker.Listener {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         // Lần đầu mới cho quyền micro: bật luôn bộ nghe "Elantra ơi" (trước đây phải mở lại app)
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && AppConfig.bool("goi_bang_giong")) {
-            WakeService.start(this)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             app.asr.ensure(app.scope) { app.wake.reload() }
         }
         if (requestCode == REQ_AUDIO && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {

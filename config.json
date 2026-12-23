@@ -1,13 +1,15 @@
 {
-  "versionCode": 37,
-  "versionName": "0.28.0",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.28.0.apk",
-  "notes": "Android Auto: mục Elantra (Kiểm tra giao thông, Đọc tin tức, Lắng nghe), mục Cập nhật (tải lại tin, trộn lại tin), ảnh xe Elantra trắng vẽ sẵn, Tin mới lấy đều các báo.",
+  "versionCode": 38,
+  "versionName": "0.29.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.29.0.apk",
+  "notes": "Bỏ gọi \"Elantra ơi\"/\"Stop Elantra\", micro chỉ mở khi bấm nút, khi đang đọc báo, khi Elantra cần anh trả lời. Nghe tiếng VietMap thì dừng đọc 2 giây rồi đọc tiếp, không coi là lệnh. Hỏi giữa bài (\"giá xe đó bao nhiêu\", \"đọc lại đoạn vừa rồi\") rồi đọc tiếp. Số 1.000.000 / 1,200 đọc liền. Bài huấn luyện giọng mới cho giọng miền Trung, nói nhanh. Thêm VnExpress Xe và Phim.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",
     "https://autopro.com.vn/home.rss",
-    "https://moveek.com/tin-tuc/"
+    "https://moveek.com/tin-tuc/",
+    "https://vnexpress.net/oto-xe-may",
+    "https://vnexpress.net/giai-tri/phim"
   ],
   "rules": {
     "adTitles": [],

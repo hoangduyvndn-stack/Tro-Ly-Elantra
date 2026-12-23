@@ -30,13 +30,13 @@ class WakeService : Service(), WakeEngine.Listener {
 
     private fun startForegroundCompat() {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Nghe gọi Elantra", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Nghe lệnh khi đọc báo", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, WakeService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle(AppConfig.fill("{ten} đang chờ anh gọi"))
-            .setContentText(AppConfig.fill("Nói “{ten} ơi” để gọi. Chạy hoàn toàn trong máy."))
+            .setContentTitle(AppConfig.fill("{ten} đang nghe lệnh trong lúc đọc báo"))
+            .setContentText(AppConfig.fill("Nói “tin số 2”, “tìm tin khác”, “dừng lại”… Đọc xong là tắt micro."))
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Tắt nghe", stop).build())
             .setOngoing(true)
@@ -45,6 +45,7 @@ class WakeService : Service(), WakeEngine.Listener {
     }
 
     override fun onKeyword(kind: WakeEngine.Kind, score: Float?, command: String) {
+        if (command.startsWith(WakeEngine.ASK_MARK)) { ArticleAsk.handle(app, app.voice.correct(command.removePrefix(WakeEngine.ASK_MARK))); return }
         val ui = MainActivity.foreground
         if (ui != null) { ui.onWakeKeyword(kind, command); return }
         if (AutoMediaService.wakeHandler?.invoke(kind, command) == true) return // đang nghe Elantra trên Android Auto: làm ngay trên xe

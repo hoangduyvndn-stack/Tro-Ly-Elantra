@@ -58,6 +58,7 @@ class AutoMediaService : MediaLibraryService() {
         ReadTracker.readListeners += onArticleRead
         onNewsUpdated = { main.post { latestIds.clear(); notifyLists() } }
         wakeHandler = { kind, cmd -> onWake(kind, cmd) }
+        app.speaker.observers += replyListener
         app.scope.launch {
             if (app.news.articles.isEmpty()) app.news.loadCache()
             app.news.refreshIfStale(30)
@@ -85,18 +86,54 @@ class AutoMediaService : MediaLibraryService() {
     private fun ensureVoice(): CarVoice = voice ?: CarVoice(this, app,
         onStatus = { player.showLine(it) },
         onHeard = { text, all ->
+            replyRounds = 0
+            if (askingMidArticle) {
+                askingMidArticle = false
+                // Hỏi về bài đang đọc: trả lời rồi đọc tiếp; lệnh khác thì làm như thường
+                if ((ArticleAsk.isReplay(text) || Assistant.routeName(text, newsMode = true) == "llm") && ArticleAsk.handle(app, text)) return@CarVoice
+                app.speaker.cancel()
+                player.beginChat(chatItem, "Anh: $text")
+            }
             player.showLine("Anh: $text")
             ensureAssistant().handle(text, all)
-        }).also { voice = it }
+        },
+        onFail = { if (askingMidArticle) { askingMidArticle = false; app.speaker.resumeHeld() } }).also { voice = it }
+
+    /** Bấm micro khi đang đọc báo: giữ chỗ bài đang đọc, nghe anh hỏi. */
+    private var askingMidArticle = false
 
     /** Nút Micro: bấm lần nữa khi đang nghe thì thôi nghe. [keep] = đang nghe thì cứ nghe tiếp (nút trên vô lăng). */
     private fun startTalk(status: String = "Em đang nghe anh nói…", keep: Boolean = false) {
         val a = ensureAssistant()
         val v = ensureVoice()
         if (keep && v.listening) return
+        if (app.speaker.readingNews && app.speaker.hold()) {
+            askingMidArticle = true
+            player.showLine("Em đang nghe anh hỏi…")
+            v.listen(keepSpeech = true)
+            return
+        }
         a.cancel()
         player.beginChat(chatItem, status)
         v.listen()
+    }
+
+    // ---- Elantra hỏi lại (đi tới đâu, chưa nghe rõ…): nói xong tự mở micro nghe anh trả lời, tối đa 3 lần ----
+    private var replyRounds = 0
+    private val replyListen = Runnable {
+        if (player.active && app.speaker.state == Speaker.State.IDLE && voice?.listening != true && replyRounds < 3) {
+            replyRounds++
+            startTalk("Em đang nghe anh trả lời…", keep = true)
+        }
+    }
+    private val replyListener = object : Speaker.Listener {
+        override fun onStateChanged(state: Speaker.State) {
+            val a = assistant ?: return
+            if (state == Speaker.State.IDLE && a.awaitingReply && AppConfig.bool("bao_can_tra_loi")) {
+                a.awaitingReply = false
+                main.removeCallbacks(replyListen); main.postDelayed(replyListen, 500)
+            }
+        }
     }
 
     /** Mục Elantra: làm mới cuộc trò chuyện, vào thẳng chế độ anh chọn rồi nghe. */
@@ -189,6 +226,7 @@ class AutoMediaService : MediaLibraryService() {
 
     override fun onDestroy() {
         ReadTracker.readListeners -= onArticleRead
+        app.speaker.observers -= replyListener; main.removeCallbacks(replyListen)
         onNewsUpdated = null; wakeHandler = null
         voice?.release(); assistant?.cancel()
         session?.run { player.release(); release() }

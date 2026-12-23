@@ -8,9 +8,17 @@ class Prefs(context: Context) {
 
     init {
         // Bản 0.10: anh Duy thay toàn bộ danh sách báo, xoá danh sách cũ đã lưu trong máy
-        if (sp.getInt(KEY_SOURCES_VER, 0) < SOURCES_VER) {
-            sp.edit().remove(KEY_SOURCES).putInt(KEY_SOURCES_VER, SOURCES_VER).apply()
+        val ver = sp.getInt(KEY_SOURCES_VER, 0)
+        if (ver < 2) sp.edit().remove(KEY_SOURCES).apply()
+        // Bản 0.29: anh thêm 2 mục của VnExpress (xe, phim) vào danh sách đang có
+        if (ver < 3) {
+            sp.getString(KEY_SOURCES, null)?.let { raw ->
+                val list = runCatching { JSONArray(raw).let { a -> List(a.length()) { a.getString(it) } } }.getOrDefault(emptyList())
+                val add = ADDED_V3.filter { n -> list.none { it.trimEnd('/') == n.trimEnd('/') } }
+                if (add.isNotEmpty()) sp.edit().putString(KEY_SOURCES, JSONArray(list + add).toString()).apply()
+            }
         }
+        if (ver < SOURCES_VER) sp.edit().putInt(KEY_SOURCES_VER, SOURCES_VER).apply()
     }
 
     var sources: List<String>
@@ -45,12 +53,13 @@ class Prefs(context: Context) {
     companion object {
         private const val KEY_SOURCES = "sources"
         private const val KEY_SOURCES_VER = "sources_ver"
-        private const val SOURCES_VER = 2
+        private const val SOURCES_VER = 3
+        private val ADDED_V3 = listOf("https://vnexpress.net/oto-xe-may", "https://vnexpress.net/giai-tri/phim")
         val DEFAULT_SOURCES = listOf(
             "https://vietgame.asia/tin-game/",
             "https://genk.vn/",
             "https://autopro.com.vn/home.rss",
             "https://moveek.com/tin-tuc/",
-        )
+        ) + ADDED_V3
     }
 }

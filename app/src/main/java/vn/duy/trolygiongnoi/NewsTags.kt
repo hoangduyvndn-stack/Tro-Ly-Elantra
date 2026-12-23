@@ -24,14 +24,14 @@ object NewsTags {
         Cat("xe hơi", W("xe hoi|o to|oto|\\bxe\\b|vinfast|toyota|hyundai|mo to|xe may"),
             listOf("xe", "o to", "oto", "vinfast", "toyota", "hyundai", "kia", "mazda", "ford", "honda", "mitsubishi", "mercedes", "bmw", "audi",
                 "porsche", "tesla", "byd", "suv", "sedan", "ban tai", "dong co", "mo to", "lexus", "nissan", "suzuki", "peugeot", "elantra", "xe may"),
-            listOf("autopro")),
+            listOf("autopro", "vnexpress xe")),
         Cat("game", W("game|tro choi|choi game"),
             listOf("game", "gta", "steam", "playstation", "ps5", "xbox", "nintendo", "switch 2", "esports", "dlc", "minecraft", "valorant",
                 "lien minh", "epic games", "game thu", "nha phat trien"),
             listOf("vietgame")),
         Cat("phim", W("phim|dien anh|rap chieu|chieu rap|movie"),
             listOf("phim", "dien anh", "rap", "trailer", "marvel", "avengers", "oscar", "dao dien", "dien vien", "phong ve", "khoi chieu", "netflix", "avenger", "spider man", "batman", "dune", "pixar", "disney"),
-            listOf("moveek")),
+            listOf("moveek", "vnexpress phim")),
         Cat("công nghệ", W("cong nghe|phan cung|may tinh|\\bpc\\b|dien thoai|laptop|chip|cpu|gpu|card do hoa|smartphone"),
             listOf("cpu", "gpu", "chip", "intel", "amd", "nvidia", "rtx", "radeon", "ryzen", "laptop", "pc", "may tinh", "dien thoai", "iphone",
                 "samsung", "apple", "android", "windows", "ram", "ssd", "man hinh", "cong nghe", "smartphone", "xiaomi", "oppo", "pixel"),
@@ -96,7 +96,8 @@ object NewsTags {
     fun withKeywords(a: Article): Article {
         val t = f(a.title)
         val src = f(a.link)
-        val cats = (a.cats + CATS.filter { c -> c.sources.any { src.contains(it) } || c.words.any { hasWord(t, it) } }.map { it.name }).distinct()
+        val srcName = f(a.source)
+        val cats = (a.cats + CATS.filter { c -> c.sources.any { src.contains(it) || srcName.contains(it) } || c.words.any { hasWord(t, it) } }.map { it.name }).distinct()
         val tags = (a.tags + CONCEPTS.filter { it.second.containsMatchIn(t) }.map { it.first } + entities(a.title))
             .distinctBy { canon(it) }.take(8)
         return if (cats == a.cats && tags == a.tags) a else a.copy(cats = cats, tags = tags)
