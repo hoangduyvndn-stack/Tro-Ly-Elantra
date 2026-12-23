@@ -2,7 +2,9 @@ package vn.duy.trolygiongnoi
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -335,8 +337,13 @@ class NewsTagger(private val app: App) {
         if (running) return
         running = true
         try {
-            val ready = withTimeoutOrNull(180_000) { app.fast.state.first { it is LlmManager.State.Ready } } != null
-            if (!ready || app.thermal.hot.value) return
+            if (app.thermal.hot.value || app.news.articles.none { !it.aiTagged }) return
+            // Đợi E4B nạp xong (không nạp hai mô hình cùng lúc cho máy đỡ nóng), rồi mới nạp E2B
+            withTimeoutOrNull(180_000) { app.llmSmart.state.first { it !is LlmManager.State.Loading } }
+            if (app.fast.state.value is LlmManager.State.Off) app.fast.refreshState()
+            if (app.fast.state.value !is LlmManager.State.Ready) app.fast.initialize()
+            if (app.fast.state.value !is LlmManager.State.Ready) { app.fast.markIdle(); return }
+            AiLog.add("Gemma E2B", "nạp vào RAM để gắn chủ đề tin", "")
             var rounds = 0
             while (rounds * BATCH < maxArticles) {
                 val batch = app.news.articles.filter { !it.aiTagged }.sortedByDescending { it.time }.take(BATCH)
@@ -366,7 +373,14 @@ class NewsTagger(private val app: App) {
                         batch.mapIndexed { i, a -> "${a.title.take(30)} → ${parsed[i]?.let { (c, t) -> (c + t).joinToString(", ") } ?: "?"}" }.take(4).joinToString(" | "))
                 rounds++
             }
-        } finally { running = false }
+        } finally {
+            running = false
+            // Gắn xong: gỡ E2B khỏi RAM ngay (tin mới về thì nạp lại)
+            if (app.llmSmart.state.value is LlmManager.State.Ready && app.fast.state.value is LlmManager.State.Ready) {
+                withContext(NonCancellable) { app.fast.release() }
+                AiLog.add("Gemma E2B", "gắn chủ đề xong, đã gỡ khỏi RAM", "")
+            }
+        }
     }
 
     /** Tóm tắt 3 câu cho các bài vừa đọc tiêu đề (để khi anh chọn bài thì có sẵn). */

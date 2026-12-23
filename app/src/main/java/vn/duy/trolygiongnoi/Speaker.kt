@@ -420,8 +420,62 @@ class Speaker(private val context: Context, private val prefs: Prefs) {
             }
         }
 
+        private val DATE_DMY = Regex("(?i)(?<![\\d/.\\-])(ngày\\s+)?(\\d{1,2})([/.\\-])(\\d{1,2})\\3(\\d{4})(?![\\d/.\\-]\\d)")
+        private val DATE_DM = Regex("(?i)(?<![\\d/])(ngày\\s+|hôm\\s+|sáng\\s+|trưa\\s+|chiều\\s+|tối\\s+|đêm\\s+|từ\\s+|đến\\s+|tới\\s+|\\(|-\\s?|–\\s?)(\\d{1,2})/(\\d{1,2})(?![\\d/])")
+        private val DATE_MY = Regex("(?i)(?<![\\d/])(tháng\\s+)?(\\d{1,2})/(\\d{4})(?![\\d/])")
+        private val TIME_HM = Regex("(?i)(?<![\\d:,.])(\\d{1,2})(?::|h|g)(\\d{2})(?:'|p)?(?![\\d:])")
+        private val TIME_H = Regex("(?i)(?<![\\d:,.\\p{L}])(\\d{1,2})h(?![\\p{L}\\d])")
+        private val RANGE_UNIT = Regex("(\\d+(?:,\\d+)?)\\s*[-–]\\s*(\\d+(?:,\\d+)?)(\\s*(?:%|giờ|phút|giây|km|m\\b|kg|tấn|triệu|tỷ|nghìn|ngàn|năm|tháng|ngày|tuổi|người|độ|°C|USD|đồng))")
+        private val UNITS = listOf(
+            Regex("(?i)(\\d)\\s*km/h\\b") to "$1 km một giờ",
+            Regex("(?i)(\\d)\\s*kWh\\b") to "$1 ki lô oát giờ",
+            Regex("(\\d)\\s*Nm\\b") to "$1 Niu tơn mét",
+            Regex("(?i)(\\d)\\s*(hp|mã lực)\\b") to "$1 mã lực",
+            Regex("(?i)(\\d)\\s*cc\\b") to "$1 phân khối",
+            Regex("(\\d)\\s*°C") to "$1 độ C",
+            Regex("\\$\\s?(\\d[\\d.,]*)") to "$1 đô la",
+            Regex("(\\d)\\s*USD\\b") to "$1 đô la Mỹ",
+            Regex("(\\d)\\s*(VNĐ|VND|đ)(?![\\p{L}])") to "$1 đồng",
+        )
+
+        private fun validDM(d: String, m: String) = d.toInt() in 1..31 && m.toInt() in 1..12
+
+        /**
+         * Đọc đúng nghĩa: ngày tháng (12/12/2026 → ngày 12 tháng 12 năm 2026), giờ (12:30, 12h30 → 12 giờ 30 phút),
+         * khoảng (8h-10h, 5-7% → "đến"), đơn vị (km/h, kWh, cc, USD, $), số có dấu hàng nghìn.
+         */
+        fun speakable(text: String): String {
+            var t = text
+            for ((re, rep) in UNITS) t = re.replace(t, rep)
+            t = DATE_DMY.replace(t) { m ->
+                val (_, d, _, mo, y) = m.destructured
+                if (validDM(d, mo)) "ngày ${d.toInt()} tháng ${mo.toInt()} năm $y" else m.value
+            }
+            t = DATE_MY.replace(t) { m ->
+                val mo = m.groupValues[2]
+                if (mo.toInt() in 1..12) "tháng ${mo.toInt()} năm ${m.groupValues[3]}" else m.value
+            }
+            t = DATE_DM.replace(t) { m ->
+                val pre = m.groupValues[1]; val d = m.groupValues[2]; val mo = m.groupValues[3]
+                if (!validDM(d, mo)) m.value
+                else {
+                    val keep = if (pre.trim().lowercase() == "ngày") "" else if (pre.startsWith("-") || pre.startsWith("–")) "đến " else pre
+                    "${keep}ngày ${d.toInt()} tháng ${mo.toInt()}"
+                }
+            }
+            t = TIME_HM.replace(t) { m ->
+                val h = m.groupValues[1].toInt(); val mi = m.groupValues[2].toInt()
+                if (h > 23 || mi > 59) m.value else if (mi == 0) "$h giờ" else "$h giờ $mi phút"
+            }
+            t = TIME_H.replace(t) { m -> if (m.groupValues[1].toInt() <= 24) "${m.groupValues[1].toInt()} giờ" else m.value }
+            t = Regex("(giờ(?: \\d+ phút)?)\\s*[-–]\\s*(\\d)").replace(t, "$1 đến $2")
+            t = speakableNumbers(t)
+            t = RANGE_UNIT.replace(t) { m -> "${m.groupValues[1]} đến ${m.groupValues[2]}${m.groupValues[3]}" }
+            return t
+        }
+
         fun splitSentences(text: String): List<String> {
-            val clean = speakableNumbers(text.replace(Regex("\\s+"), " ").trim())
+            val clean = speakable(text.replace(Regex("\\s+"), " ").trim())
             if (clean.isEmpty()) return emptyList()
             val out = mutableListOf<String>()
             val sb = StringBuilder()

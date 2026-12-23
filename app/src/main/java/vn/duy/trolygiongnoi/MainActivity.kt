@@ -245,15 +245,10 @@ class MainActivity : Activity(), Speaker.Listener {
             updater.checkAndPrompt()
             if (AppConfig.bool("tu_lay_tin") || app.news.articles.isEmpty()) app.news.refresh()
         }
-        // Nạp mô hình Gemma nếu đã có trong máy
-        // Nạp lần lượt: E2B trước (đọc báo), rồi E4B (quản gia), tránh nạp cùng lúc gây nóng máy
+        // Mô hình Gemma: E4B nạp sẵn và giữ; E2B chỉ nạp khi gắn chủ đề tin rồi gỡ ra (đỡ ~2,6 GB RAM)
         scope.launch {
-            for (row in modelRows) {
-                if (!app.isEnabled(row.llm)) { row.llm.release(); continue } // anh chọn không dùng mô hình này
-                row.llm.refreshState()
-                if (app.prefs.downloadId(row.llm.spec.id) >= 0) row.watchDownload()
-                else row.llm.initialize()
-            }
+            for (row in modelRows) if (app.prefs.downloadId(row.llm.spec.id) >= 0) { row.llm.refreshState(); row.watchDownload() }
+            app.applyModelMode()
             lastModelMode = app.modelMode
         }
 
@@ -332,7 +327,7 @@ class MainActivity : Activity(), Speaker.Listener {
         is LlmManager.State.Loading -> "đang khởi động…"
         is LlmManager.State.Ready -> "sẵn sàng (${l.backend})"
         is LlmManager.State.Error -> l.message
-        is LlmManager.State.Off -> "đang tắt (chọn trong Cấu hình)"
+        is LlmManager.State.Off -> "đang nghỉ, chỉ nạp khi cần"
     }
 
     /** Một dòng tải / chọn file cho mỗi mô hình. */
@@ -392,7 +387,7 @@ class MainActivity : Activity(), Speaker.Listener {
                     if (llm.pollDownload(app.prefs)) break
                     delay(1000)
                 }
-                llm.initialize()
+                if (llm === app.llmFast) { llm.markIdle(); app.tagger.tagPending() } else llm.initialize()
             }
         }
 
@@ -403,7 +398,7 @@ class MainActivity : Activity(), Speaker.Listener {
                 runCatching {
                     llm.importModel(uri) { p -> runOnUiThread { progress.progress = (p * 1000).toInt() } }
                 }.onFailure { toast("Không chép được file: ${it.message}") }
-                llm.initialize()
+                if (llm === app.llmFast) { llm.markIdle(); app.tagger.tagPending() } else llm.initialize()
             }
         }
     }

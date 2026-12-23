@@ -30,12 +30,12 @@ class App : Application() {
 
     /** Nạp mô hình được chọn, giải phóng mô hình bị tắt. Nạp lần lượt để máy không nóng. */
     suspend fun applyModelMode() {
-        for (l in listOf(llmFast, llmSmart)) {
-            if (isEnabled(l)) {
-                if (l.state.value is LlmManager.State.Off) l.refreshState()
-                if (l.state.value !is LlmManager.State.Downloading) l.initialize()
-            } else if (l.state.value !is LlmManager.State.Off && l.state.value !is LlmManager.State.Downloading) l.release()
-        }
+        // E4B nạp sẵn và giữ suốt (trò chuyện không bị ngắt quãng khi Gemini lỗi).
+        // E2B (~2,6 GB RAM) chỉ nạp khi có tin cần gắn chủ đề, xong là gỡ ra (NewsTagger).
+        llmFast.markIdle()
+        if (llmSmart.state.value is LlmManager.State.Off) llmSmart.refreshState()
+        if (llmSmart.state.value !is LlmManager.State.Downloading) llmSmart.initialize()
+        scope.launch { runCatching { tagger.tagPending() } }
     }
     lateinit var thermal: ThermalGuard; private set
     lateinit var voice: VoiceProfile; private set

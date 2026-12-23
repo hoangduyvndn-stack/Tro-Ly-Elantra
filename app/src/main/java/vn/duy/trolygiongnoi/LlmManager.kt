@@ -69,6 +69,12 @@ class LlmManager(private val context: Context, val spec: ModelSpec) {
         _state.value = State.Off
     }
 
+    /** Chưa nạp vào RAM (nạp khi cần): Off nếu đã có file, chưa có file thì NoModel để còn hiện nút tải. */
+    fun markIdle() {
+        if (engine != null || _state.value is State.Downloading || _state.value is State.Loading) return
+        _state.value = if (hasModel()) State.Off else State.NoModel
+    }
+
     fun refreshState() {
         if (_state.value is State.Ready || _state.value is State.Loading) return
         _state.value = if (hasModel()) State.Loading else State.NoModel

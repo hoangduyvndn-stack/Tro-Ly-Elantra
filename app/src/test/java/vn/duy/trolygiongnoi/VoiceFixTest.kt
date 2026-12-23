@@ -65,3 +65,29 @@ class ReadingFixTest {
         assertTrue(WakeEngine.newsCommand("giá xe đó bao nhiêu vậy", "")!!.startsWith(WakeEngine.ASK_MARK))
     }
 }
+
+class SpeakableTest {
+    private fun s(x: String) = Speaker.speakable(x)
+    @Test fun datesAndTimes() {
+        assertEquals("ngày 12 tháng 12 năm 2026", s("12/12/2026"))
+        assertEquals("Sáng ngày 5 tháng 1 năm 2027, xe ra mắt", s("Sáng ngày 05/01/2027, xe ra mắt"))
+        assertEquals("ngày 23 tháng 12 năm 2026", s("23-12-2026"))
+        assertEquals("hôm ngày 12 tháng 12", s("hôm 12/12"))
+        assertEquals("ra mắt (ngày 24 tháng 12)", s("ra mắt (24/12)"))
+        assertEquals("tháng 3 năm 2027", s("3/2027"))
+        assertEquals("lúc 12 giờ 30 phút", s("lúc 12:30"))
+        assertEquals("lúc 12 giờ 30 phút", s("lúc 12h30"))
+        assertEquals("lúc 8 giờ", s("lúc 8h"))
+        assertEquals("từ 8 giờ đến 10 giờ", s("từ 8h-10h"))
+        assertEquals("tỷ lệ 1/3 dân số", s("tỷ lệ 1/3 dân số")) // phân số giữ nguyên
+    }
+    @Test fun numbersAndUnits() {
+        assertEquals("tăng 5 đến 7%", s("tăng 5-7%"))
+        assertEquals("tỷ số 2-1", s("tỷ số 2-1"))
+        assertEquals("200 km một giờ", s("200 km/h"))
+        assertEquals("giá 740000000 đồng", s("giá 740.000.000đ"))
+        assertEquals("999 đô la", s("$999"))
+        assertEquals("động cơ 150 phân khối", s("động cơ 150cc"))
+        assertEquals("pin 64 ki lô oát giờ", s("pin 64 kWh"))
+    }
+}
