@@ -39,26 +39,36 @@ class TrafficRulesTest {
     }
 
     @Test fun cityLevels() {
-        // 10 km trong phố, bình thường 20 phút
-        assertEquals(Level.CLEAR, TrafficRules.judge(10_000.0, 1260.0, 1200.0, emptyList()).level)
-        assertEquals(Level.BUSY, TrafficRules.judge(10_000.0, 1380.0, 1200.0, emptyList()).level) // chậm 15%
-        assertEquals(Level.BUSY, TrafficRules.judge(10_000.0, 1200.0, 1200.0, listOf(iv(0.0, 3500.0, Speed.SLOW))).level)
-        assertEquals(Level.LIGHT, TrafficRules.judge(10_000.0, 1500.0, 1200.0, emptyList()).level) // chậm 25%
-        assertEquals(Level.LIGHT, TrafficRules.judge(10_000.0, 1200.0, 1200.0, listOf(iv(6000.0, 6600.0, Speed.JAM))).level) // kẹt 6%
-        val heavy = TrafficRules.judge(10_000.0, 1620.0, 1200.0, emptyList()) // chậm 35%
-        assertEquals(Level.HEAVY, heavy.level); assertTrue(!heavy.suggestDetour)
+        // 10 km trong phố, bình thường 20 phút (mức nới từ 0.30)
+        assertEquals(Level.CLEAR, TrafficRules.judge(10_000.0, 1380.0, 1200.0, emptyList()).level) // chậm 15%: không còn báo đông
+        assertEquals(Level.BUSY, TrafficRules.judge(10_000.0, 1500.0, 1200.0, emptyList()).level) // chậm 25%, 5 phút
+        assertEquals(Level.CLEAR, TrafficRules.judge(10_000.0, 1200.0, 1200.0, listOf(iv(0.0, 3500.0, Speed.SLOW))).level) // xe đông 35% quãng
+        assertEquals(Level.BUSY, TrafficRules.judge(10_000.0, 1200.0, 1200.0, listOf(iv(0.0, 5500.0, Speed.SLOW))).level)
+        assertEquals(Level.LIGHT, TrafficRules.judge(10_000.0, 1680.0, 1200.0, emptyList()).level) // chậm 40%
+        assertEquals(Level.CLEAR, TrafficRules.judge(10_000.0, 1200.0, 1200.0, listOf(iv(6000.0, 6600.0, Speed.JAM))).level) // kẹt 6%: bỏ qua
+        assertEquals(Level.LIGHT, TrafficRules.judge(10_000.0, 1200.0, 1200.0, listOf(iv(6000.0, 7200.0, Speed.JAM))).level) // kẹt 12%
+        val heavy = TrafficRules.judge(10_000.0, 1920.0, 1200.0, emptyList()) // chậm 60%
+        assertEquals(Level.HEAVY, heavy.level)
+        assertTrue(!TrafficRules.judge(10_000.0, 1740.0, 1200.0, emptyList()).suggestDetour) // chậm 45%: chưa khuyên đổi đường
         assertTrue(TrafficRules.judge(10_000.0, 1900.0, 1200.0, emptyList()).suggestDetour) // chậm 58%
     }
 
+    @Test fun oldSavedThresholdsAreIgnored() {
+        val old = TrafficRules.spec("dong_xe_cham = 10\nket_phut_min = 3\nket_nang_cham = 25")
+        assertEquals(20.0, old["dong_xe_cham"], 0.0)  // mức cũ còn lưu → dùng mức mới
+        assertEquals(25.0, old["ket_nang_cham"], 0.0) // anh tự chỉnh → giữ
+    }
+
     @Test fun longTripUsesMinutesAndWindow() {
-        // 150 km, bình thường 2 tiếng; chậm 12 phút (10%) → kẹt nhẹ nhờ ngưỡng phút
-        assertEquals(Level.LIGHT, TrafficRules.judge(150_000.0, 7920.0, 7200.0, emptyList()).level)
-        assertEquals(Level.HEAVY, TrafficRules.judge(150_000.0, 8500.0, 7200.0, emptyList()).level)
-        // Kẹt 4 km ở km 100: ngoài tầm 30 km phía trước nên không tính
-        val far = TrafficRules.judge(150_000.0, 7200.0, 7200.0, listOf(iv(100_000.0, 104_000.0, Speed.JAM)))
+        // 150 km, bình thường 2 tiếng; chậm 12 phút (10%) → chưa kẹt; chậm 18 phút → kẹt nhẹ nhờ ngưỡng phút
+        assertEquals(Level.CLEAR, TrafficRules.judge(150_000.0, 7920.0, 7200.0, emptyList()).level)
+        assertEquals(Level.LIGHT, TrafficRules.judge(150_000.0, 8280.0, 7200.0, emptyList()).level)
+        assertEquals(Level.HEAVY, TrafficRules.judge(150_000.0, 9100.0, 7200.0, emptyList()).level)
+        // Kẹt 7 km ở km 100: ngoài tầm 30 km phía trước nên không tính
+        val far = TrafficRules.judge(150_000.0, 7200.0, 7200.0, listOf(iv(100_000.0, 107_000.0, Speed.JAM)))
         assertEquals(Level.CLEAR, far.level)
-        // Đi tới km 80 thì đoạn đó nằm trong tầm → kẹt nặng (4/30 = 13%)
-        val near = TrafficRules.judge(150_000.0, 7200.0, 7200.0, listOf(iv(100_000.0, 104_000.0, Speed.JAM)), posM = 80_000.0)
+        // Đi tới km 80 thì đoạn đó nằm trong tầm → kẹt nặng (7/30 = 23%)
+        val near = TrafficRules.judge(150_000.0, 7200.0, 7200.0, listOf(iv(100_000.0, 107_000.0, Speed.JAM)), posM = 80_000.0)
         assertEquals(Level.HEAVY, near.level)
     }
 

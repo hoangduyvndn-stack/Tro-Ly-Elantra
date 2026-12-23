@@ -91,3 +91,23 @@ class SpeakableTest {
         assertEquals("pin 64 ki lô oát giờ", s("pin 64 kWh"))
     }
 }
+
+class ConfirmAndWrongTest {
+    @Test fun yesNoReplies() {
+        assertEquals(true, Assistant.yesNo("phải"))
+        assertEquals(true, Assistant.yesNo("đúng rồi em"))
+        assertEquals(true, Assistant.yesNo("ừ chỗ đó"))
+        assertEquals(true, Assistant.yesNo("dạ đúng"))
+        assertEquals(false, Assistant.yesNo("không phải"))
+        assertEquals(false, Assistant.yesNo("sai rồi"))
+        assertEquals(null, Assistant.yesNo("đọc tin tức"))
+        assertEquals(null, Assistant.yesNo("đường Nguyễn Tất Thành có kẹt không em ơi nói nhanh"))
+    }
+    @Test fun wrongRoute() {
+        assertEquals("wrong", Assistant.routeName("sai rồi"))
+        assertEquals("wrong", Assistant.routeName("em hiểu sai rồi"))
+        assertEquals("wrong", Assistant.routeName("không phải ý anh"))
+        assertEquals("misread", Assistant.routeName("đọc nhầm rồi"))
+        assertTrue(Assistant.routeName("giá xe sai rồi hả") != "wrong")
+    }
+}

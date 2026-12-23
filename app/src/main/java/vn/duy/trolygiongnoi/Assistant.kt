@@ -117,8 +117,27 @@ class Assistant(
         heardDuring = speaker.recentSpeech(10_000)
         remaining = if (speaker.state == Speaker.State.PAUSED || speaker.state == Speaker.State.PLAYING) speaker.upcoming(400) else emptyList()
         cancel()
+        // Vừa hỏi "… phải không anh?" về nơi đến: anh trả lời phải / không
+        app.traffic.recentConfirm()?.let { c ->
+            when (yesNo(utterance)) {
+                true -> { app.traffic.acceptConfirm(); AiLog.add("Hỏi", utterance, "hiểu là: đúng nơi đến"); trafficSay { app.traffic.checkRoute(c.dest, c.from, c.ask, c.search) }; return }
+                false -> {
+                    app.traffic.rejectConfirm(); app.traffic.markMissing(c.dest, c.ask)
+                    AiLog.add("Hỏi", utterance, "hiểu là: không đúng nơi đến")
+                    askBack(AppConfig.fill("Dạ, {goi} nói thêm tên đường hoặc phường của ${c.dest} giúp {xung} nha.")); return
+                }
+                null -> app.traffic.rejectConfirm() // anh nói chuyện khác
+            }
+        }
         val webOn = AppConfig.bool("tra_cuu_mang")
         var route = routeName(utterance, newsMode, webOn)
+        // "Sai rồi": câu trước em hiểu sai → hỏi ý đúng, câu anh nói tiếp sẽ được nhớ thay cho câu cũ
+        if (route == "wrong") { askWhatMeant(utterance); return }
+        wrongFrom?.let { (old, at) ->
+            wrongFrom = null
+            if (System.currentTimeMillis() - at < 90_000 && route != "stop" && route != "restart") learnMeaning(old, utterance)
+        }
+        lastHeardCmd = utterance to System.currentTimeMillis()
         // "Đường Nguyễn Tất Thành có kẹt không": hỏi một con đường (không phải nơi đến) → xem đường đó trên tuyến đang chạy
         if (route in setOf("llm", "traffic", "traffic_route", "traffic_when", "traffic_where") && destOf(utterance) == null && roadOf(utterance) != null &&
             Regex("\\b(ket|tac|un tac|dong xe|thong thoang|giao thong|the nao|ra sao)\\b").containsMatchIn(fold(utterance.lowercase()))) route = "traffic_road"
@@ -399,7 +418,7 @@ class Assistant(
             }
             AiLog.add("Trả lời", text)
             // Không tìm ra nơi đến / chưa biết đi đâu: chờ anh nói thêm
-            if (app.traffic.recentMissing() != null || text.endsWith("đi tới đâu ạ?")) awaitingReply = true
+            if (app.traffic.recentMissing() != null || app.traffic.recentConfirm() != null || text.endsWith("đi tới đâu ạ?")) awaitingReply = true
             onText(text); speaker.append(text); speaker.endStream()
         }
     }
@@ -992,6 +1011,27 @@ class Assistant(
     /** Hỏi lại anh một câu cần trả lời. */
     private fun askBack(text: String) { reply(text); awaitingReply = true }
 
+    // ---------------- "Sai rồi": học ý đúng của anh ----------------
+    private var lastHeardCmd: Pair<String, Long>? = null
+    private var wrongFrom: Pair<String, Long>? = null
+
+    private fun askWhatMeant(utterance: String) {
+        val last = lastHeardCmd?.takeIf { System.currentTimeMillis() - it.second < 5 * 60_000 }
+        AiLog.add("Hỏi", utterance, "hiểu là: anh báo em hiểu sai" + (last?.let { " câu “${it.first}”" } ?: ""))
+        if (last == null) { askBack(AppConfig.fill("Dạ, {goi} muốn {xung} làm gì ạ?")); return }
+        wrongFrom = last.first to System.currentTimeMillis()
+        askBack(AppConfig.fill("Dạ, {xung} xin lỗi. {goi} nói lại ý {goi} muốn giúp {xung}, {xung} sẽ nhớ cho lần sau ạ."))
+    }
+
+    /** Câu [old] lần sau hiểu như câu [meant] (lưu vào bảng sửa của bộ nghe, áp dụng ở mọi chỗ nghe). */
+    private fun learnMeaning(old: String, meant: String) {
+        val o = fold(old.lowercase()).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+        val m = meant.lowercase().trim()
+        if (o.isBlank() || o.split(' ').size > 14 || fold(m) == o) return
+        app.voice.saveCorrections(app.voice.corrections + (o to m))
+        AiLog.add("Elantra", "đã nhớ: “$old” nghĩa là “$meant”", "sửa trong Huấn luyện giọng > Xoá dữ liệu nếu nhớ sai")
+    }
+
     private fun reply(text: String, log: Boolean = true) {
         if (log) AiLog.add("Trả lời", text)
         onText(text)
@@ -1047,7 +1087,7 @@ class Assistant(
             "llm" to "trò chuyện / câu hỏi chung", "headlines" to "đọc tin mới", "more" to "tìm tin khác", "topic" to "tin theo chủ đề",
             "refresh" to "cập nhật lại tin", "number" to "đọc bài theo số", "next" to "đọc bài tiếp", "pick" to "chọn bài theo mô tả",
             "route_best" to "hỏi tuyến đường hợp lý nhất", "place_clarify" to "nói thêm vị trí nơi đến", "dest_answer" to "trả lời nơi muốn đến",
-            "summarize" to "tóm tắt bài", "full" to "đọc toàn bộ bài", "misread" to "báo đọc nhầm", "stop" to "dừng đọc", "restart" to "khởi động lại", "weather" to "thời tiết", "traffic" to "giao thông (tin trên mạng)",
+            "summarize" to "tóm tắt bài", "full" to "đọc toàn bộ bài", "misread" to "báo đọc nhầm", "wrong" to "báo hiểu sai", "stop" to "dừng đọc", "restart" to "khởi động lại", "weather" to "thời tiết", "traffic" to "giao thông (tin trên mạng)",
             "traffic_route" to "kiểm tra kẹt xe theo tuyến", "traffic_when" to "hỏi đoạn kẹt gần nhất", "traffic_where" to "hỏi đoạn nào đang kẹt", "traffic_road" to "hỏi một con đường trên tuyến đang chạy", "route_info" to "hỏi quãng đường, thời gian đi",
             "where" to "hỏi vị trí", "speed" to "hỏi tốc độ", "navigate" to "chỉ đường", "open_app" to "mở ứng dụng", "list_apps" to "danh sách ứng dụng",
             "remember" to "ghi nhớ", "forget" to "quên ghi nhớ", "instruction" to "lời dặn", "recall" to "nhắc lại ghi nhớ", "music" to "nhạc", "live" to "tra cứu mạng",
@@ -1099,6 +1139,18 @@ class Assistant(
         internal fun newsNeutral(n: String) = n.replace(NOT_NEWS, " _ ").replace(Regex("\\s+"), " ").trim()
 
         private val RESTART = Regex("^((hay|em|elantra|oi|a)\\s+)*(khoi dong lai|reset|lam moi lai|bat dau lai tu dau)( lai)?( (app|ung dung|tu dau|di|nha|nhe|giup anh|cho anh))*$")
+        /** "Sai rồi", "em hiểu sai rồi", "không phải ý anh": câu trước bị hiểu sai. */
+        private val WRONG = Regex("^((em|elantra|oi|a|ay|khong)\\s+)*(sai roi|hieu sai( roi)?|hieu nham( roi)?|hieu lon( roi)?|khong phai y (anh|toi)|khong phai (cai|viec) do|lam sai roi|sai bet)( em| a| nha| roi)*$")
+
+        /** Trả lời phải/không cho câu hỏi lại. null = không phải câu trả lời phải/không. */
+        fun yesNo(utterance: String): Boolean? {
+            val n = fold(utterance.lowercase()).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+            if (n.isBlank() || n.split(' ').size > 7) return null
+            if (Regex("\\b(khong|ko|sai|chua dung|nham|khong phai|hong phai)\\b").containsMatchIn(n)) return false
+            if (Regex("^(da |vang |u |uh |oke |ok )*(phai|dung|dung roi|phai roi|chinh no|chuan|chuan roi|dung vay|dung do|u|uh|vang|da|ok|oke|duoc|dung cho do|cho do)( roi| do| em| a| nha| day)*$").containsMatchIn(n)) return true
+            return null
+        }
+
         private val MISREAD = Regex("^((em|elantra|oi|a|ay)\\s+)*(doc|noi) (nham|sai|lon|thua)( roi| doan (nay|do)| cho (nay|do)| (cai|cau) (nay|do)| (em|a|kia))*$|^nham roi|(doan|cau|cho) (nay|do|vua roi) (doc|noi) (nham|sai|thua)")
         private val FULL = Regex("(doc|nghe|ke) (het|toan bo|day du|nguyen|tron|tron ven|het ca) (ca )?(bai|noi dung)|(doc|nghe) (ca|het ca) bai|doc (chi tiet|ky) (bai|hon|tin)|doc (het|toan bo)$")
         private val REFRESH = Regex("(cap nhat|lam moi|tai lai|lay lai|tai them|lay them|load lai)( lai)?( giup anh| cho anh)?( cac| nhung)? (tin|bao)")
@@ -1194,6 +1246,7 @@ class Assistant(
                 isStop(utterance) -> "stop"
                 RESTART.containsMatchIn(n) -> "restart"
                 MISREAD.containsMatchIn(n) && !isQuestion(n) -> "misread"
+                WRONG.containsMatchIn(n) -> "wrong"
                 remember != null && remember.groupValues.last().length > 4 -> "remember"
                 forget != null && forget.groupValues[1].length > 2 && !isQuestion(n) -> "forget"
                 isInstruction(n) -> "instruction"

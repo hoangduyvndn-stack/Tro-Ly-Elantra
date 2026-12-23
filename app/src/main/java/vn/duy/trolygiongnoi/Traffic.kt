@@ -63,8 +63,25 @@ class Traffic(private val app: App) {
     @Volatile var missing: Triple<String, Ask, Long>? = null; private set
     fun recentMissing(): Pair<String, Ask>? = missing?.takeIf { System.currentTimeMillis() - it.third < 60_000 }?.let { it.first to it.second }
     fun clearMissing() { missing = null }
+    /** Anh nói "không phải" khi được hỏi lại nơi đến: chờ anh nói thêm tên đường/phường. */
+    fun markMissing(dest: String, ask: Ask) { missing = Triple(dest, ask, System.currentTimeMillis()) }
+
+    /** Nơi đến chưa khớp hẳn tên: hỏi anh "… phải không" trước khi báo đường. */
+    class Confirm(val dest: String, val from: String?, val ask: Ask, val search: String, val label: String, val latLng: DoubleArray, val at: Long)
+    @Volatile var confirm: Confirm? = null; private set
+    fun recentConfirm(): Confirm? = confirm?.takeIf { System.currentTimeMillis() - it.at < 90_000 }
+    /** Anh xác nhận đúng chỗ: nhớ toạ độ, lần sau hỏi tên đó không hỏi lại nữa. */
+    fun acceptConfirm(): Confirm? {
+        val c = recentConfirm() ?: return null
+        confirm = null
+        destCache[c.search.lowercase()] = c.latLng
+        AiLog.add("Elantra", "anh xác nhận nơi đến “${c.dest}”", c.label)
+        return c
+    }
+    fun rejectConfirm() { confirm?.let { AiLog.add("Elantra", "anh nói không phải “${it.label}”", "") }; confirm = null }
+    private class NeedConfirm(msg: String, val label: String, val latLng: DoubleArray) : ApiError(msg)
     /** "Khởi động lại": quên tuyến vừa hỏi, nơi đang hỏi lại, thôi tự kiểm tra định kỳ. */
-    fun reset() { missing = null; lastTrip = null; placeNote = null; stopMonitor(); destCache.clear() }
+    fun reset() { missing = null; confirm = null; lastTrip = null; placeNote = null; stopMonitor(); destCache.clear() }
     /** Ghi chú khi nơi đến chỉ tìm được gần đúng (theo khu vực), đọc kèm câu trả lời. */
     @Volatile private var placeNote: String? = null
 
@@ -83,8 +100,13 @@ class Traffic(private val app: App) {
             val p = try { withContext(Dispatchers.IO) { findPlace(from, gps) } } catch (e: ApiError) { return e.message.orEmpty() }
             loc = Location("place").apply { latitude = p[0]; longitude = p[1] }
         }
+        confirm = null
         val trips = try { fetch(loc, dest, search, alternatives = ask == Ask.BEST) } catch (e: PlaceNotFound) {
             missing = Triple(dest, ask, System.currentTimeMillis()); return e.message.orEmpty()
+        } catch (e: NeedConfirm) {
+            confirm = Confirm(dest, from, ask, search, e.label, e.latLng, System.currentTimeMillis())
+            missing = null
+            return e.message.orEmpty()
         } catch (e: ApiError) { return e.message.orEmpty() }
         missing = null
         val trip = trips.first()
@@ -375,7 +397,7 @@ class Traffic(private val app: App) {
      */
     class PlaceNotFound(msg: String) : ApiError(msg)
 
-    private fun findPlace(dest: String, loc: Location?, nameKey: String = dest): DoubleArray {
+    private fun findPlace(dest: String, loc: Location?, nameKey: String = dest, confirmFuzzy: Boolean = false): DoubleArray {
         destCache[dest.lowercase()]?.let { return it }
         if (!countCall()) throw ApiError(AppConfig.fill("Dạ, tháng này đã dùng hết số lần kiểm tra đường {goi} đặt trong Cấu hình ạ."))
         val (code, body) = get("https://maps.vietmap.vn/api/search/v4?apikey=${enc(key)}&text=${enc(dest)}&display_type=5" +
@@ -391,6 +413,10 @@ class Traffic(private val app: App) {
             val p = good.latLng ?: placeLatLng(good.refId)
             if (p != null) {
                 AiLog.add("Vietmap", "tìm “$dest”", "→ ${good.label}, cách ${km(good)}" + if (good !== cands.first()) "; bỏ kết quả gần mà sai tên: ${cands.first().label}" else "")
+                // Đúng tên nhưng ở xa (trên 80 km) mà anh không nói tỉnh/thành: có thể trùng tên chỗ khác, hỏi lại cho chắc
+                val farKm = here?.let { haversine(it, p) / 1000 } ?: 0.0
+                if (confirmFuzzy && farKm > 80 && areaTokens(dest).isEmpty())
+                    throw NeedConfirm(AppConfig.fill("Dạ, {xung} thấy $nameKey ở ${shortAddr(good.label)}, cách khoảng ${farKm.toInt()} km. Có đúng chỗ đó không {goi}?"), good.label, p)
                 return p.also { destCache[dest.lowercase()] = it }
             }
         }
@@ -399,6 +425,8 @@ class Traffic(private val app: App) {
         if (geo.found != null) {
             val (label, p, exact) = geo.found
             AiLog.add("Bản đồ máy", "tìm “$dest”", "→ $label" + (if (!exact) " (khớp theo khu vực, không đúng tên)" else "") + "; Vietmap chỉ có: $tried")
+            if (!exact && confirmFuzzy)
+                throw NeedConfirm(AppConfig.fill("Dạ, {xung} chưa thấy đúng tên $nameKey. Có phải chỗ ở ${shortAddr(label)} không {goi}?"), label, p)
             if (!exact) placeNote = AppConfig.fill("Dạ, {xung} chưa có đúng vị trí $nameKey, bản đồ chỉ tới ${shortAddr(label)}, {xung} tính tới đó nha.")
             return p.also { destCache[dest.lowercase()] = it }
         }
@@ -446,7 +474,7 @@ class Traffic(private val app: App) {
     private suspend fun fetch(loc: Location, dest: String, search: String, alternatives: Boolean): List<Trip> = withContext(Dispatchers.IO) {
         if (key.isBlank()) throw ApiError(AppConfig.fill("Dạ, {goi} chưa nhập khoá Vietmap trong Cấu hình, mục Tra cứu mạng ạ."))
         try {
-            val to = findPlace(search, loc, nameKey = dest)
+            val to = findPlace(search, loc, nameKey = dest, confirmFuzzy = true)
             if (!countCall()) throw ApiError(AppConfig.fill("Dạ, tháng này đã dùng hết số lần kiểm tra đường {goi} đặt trong Cấu hình ạ."))
             val heading = if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 3) "&heading=${loc.bearing.toInt()}" else ""
             val url = "https://maps.vietmap.vn/api/route/v4?apikey=${enc(key)}&point=${loc.latitude},${loc.longitude}&point=${to[0]},${to[1]}" +
@@ -604,7 +632,8 @@ class Traffic(private val app: App) {
         }.getOrNull()
 
         /** Tốc độ trung bình (km/h) của từng mức kẹt theo tài liệu Vietmap, để ước lượng thời gian chậm thêm. */
-        private val BAND_KMH = mapOf("moderate" to 30.0, "heavy" to 15.0, "severe" to 7.0)
+        // "moderate" là xe đông bình thường trong phố: không cộng thêm phút chậm (trước đây tính 30 km/h nên cộng dư).
+        private val BAND_KMH = mapOf("heavy" to 18.0, "severe" to 9.0)
 
         /**
          * Mức kẹt Vietmap trả về (annotations.congestion) thành từng đoạn trên tuyến [a, b) theo chỉ số điểm.
@@ -670,7 +699,7 @@ class Traffic(private val app: App) {
                 val len = cum[b] - cum[a]
                 if (len <= 0) continue
                 intervals += Interval(cum[a], cum[b], speed)
-                val v = BAND_KMH[lv]!! / 3.6
+                val v = (BAND_KMH[lv] ?: continue) / 3.6
                 if (v < avg) extra += len / v - len / avg
             }
             // Tên đường theo từng chỉ dẫn: interval = [điểm đầu, điểm cuối] của chỉ dẫn

@@ -138,6 +138,7 @@ class VoiceProfile(private val context: Context) {
         if (corrections.isEmpty()) return text
         val f = Assistant.fold(text.lowercase()).trim()
         corrections[f]?.let { return it }
+        corrections[f.replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()]?.let { return it }
         var out = text
         for ((heard, right) in corrections) {
             if (heard.length >= 6 && f.contains(heard)) {

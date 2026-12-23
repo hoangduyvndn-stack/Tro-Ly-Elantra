@@ -29,19 +29,28 @@ object TrafficRules {
         val longTrip: Boolean,
     )
 
-    const val DEFAULT_SPEC = """dong_xe_cham = 10
-dong_xe_slow = 30
-ket_nhe_cham = 20
-ket_nhe_doan = 5
-ket_nang_cham = 30
-ket_nang_doan = 10
+    /** Mức cũ (đến bản 0.29): Duy thấy quá khắt khe, hỏi đường nào cũng báo đông/kẹt. Còn lưu trong máy thì bỏ qua. */
+    private val OLD_DEFAULTS = mapOf(
+        "dong_xe_cham" to 10.0, "dong_xe_slow" to 30.0, "ket_nhe_cham" to 20.0, "ket_nhe_doan" to 5.0,
+        "ket_nang_cham" to 30.0, "ket_nang_doan" to 10.0, "dong_xe_phut_min" to 2.0, "ket_phut_min" to 3.0,
+        "ket_nhe_phut" to 10.0, "ket_nang_phut" to 20.0, "bo_doan_ngan_m" to 300.0,
+    )
+
+    // Nới từ bản 0.30 (Duy dặn): đông xe khi chậm ≥20% và ≥3 phút; kẹt khi chậm ≥35% và ≥5 phút; kẹt nặng ≥60%.
+    // Đổi đường vẫn chỉ khi chậm trên 50% và ≥5 phút.
+    const val DEFAULT_SPEC = """dong_xe_cham = 20
+dong_xe_slow = 50
+ket_nhe_cham = 35
+ket_nhe_doan = 10
+ket_nang_cham = 60
+ket_nang_doan = 20
 doi_duong_cham = 50
-dong_xe_phut_min = 2
-ket_phut_min = 3
+dong_xe_phut_min = 3
+ket_phut_min = 5
 doi_duong_phut_min = 5
 chuyen_dai_km = 50
-ket_nhe_phut = 10
-ket_nang_phut = 20
+ket_nhe_phut = 15
+ket_nang_phut = 30
 tam_xet_km = 30
 canh_bao_pho_km = 3
 canh_bao_quoc_lo_km = 5
@@ -49,11 +58,11 @@ canh_bao_cao_toc_km = 8
 doan_nang_pho_m = 500
 doan_nang_m = 1000
 doan_nang_pct = 15
-bo_doan_ngan_m = 300
+bo_doan_ngan_m = 400
 gop_doan_m = 200"""
 
     class Spec(map: Map<String, Double>) {
-        private val m = parse(DEFAULT_SPEC) + map
+        private val m = parse(DEFAULT_SPEC) + map.filter { (k, v) -> OLD_DEFAULTS[k] != v }
         operator fun get(k: String) = m[k] ?: 0.0
     }
 

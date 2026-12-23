@@ -1,8 +1,8 @@
 {
-  "versionCode": 39,
-  "versionName": "0.29.1",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.29.1.apk",
-  "notes": "Giảm RAM: Gemma E2B chỉ nạp khi gắn chủ đề tin, xong là gỡ (E4B giữ nguyên). Đọc đúng ngày tháng năm (12/12/2026), giờ phút (12:30, 12h30), khoảng giờ, đơn vị (km/h, kWh, cc, USD).",
+  "versionCode": 40,
+  "versionName": "0.30.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.30.0.apk",
+  "notes": "Nới mức đông xe/kẹt xe (đông khi chậm ≥20% và ≥3 phút, kẹt ≥35% và ≥5 phút, kẹt nặng ≥60%), không cộng dư phút chậm khi xe chỉ đông. Nơi đến chưa khớp tên thì hỏi lại \"… phải không anh?\". Nói \"sai rồi\" thì Elantra hỏi ý đúng và nhớ cho lần sau.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",
