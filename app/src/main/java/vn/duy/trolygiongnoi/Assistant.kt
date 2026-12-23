@@ -120,7 +120,7 @@ class Assistant(
         // Vừa hỏi "… phải không anh?" về nơi đến: anh trả lời phải / không
         app.traffic.recentConfirm()?.let { c ->
             when (yesNo(utterance)) {
-                true -> { app.traffic.acceptConfirm(); AiLog.add("Hỏi", utterance, "hiểu là: đúng nơi đến"); trafficSay { app.traffic.checkRoute(c.dest, c.from, c.ask, c.search) }; return }
+                true -> { app.traffic.acceptConfirm(); AiLog.add("Hỏi", utterance, "hiểu là: đúng nơi đến"); trafficSay { checkRoute(c.dest, c.from, c.ask, c.search) }; return }
                 false -> {
                     app.traffic.rejectConfirm(); app.traffic.markMissing(c.dest, c.ask)
                     AiLog.add("Hỏi", utterance, "hiểu là: không đúng nơi đến")
@@ -133,6 +133,13 @@ class Assistant(
         var route = routeName(utterance, newsMode, webOn)
         // "Sai rồi": câu trước em hiểu sai → hỏi ý đúng, câu anh nói tiếp sẽ được nhớ thay cho câu cũ
         if (route == "wrong") { askWhatMeant(utterance); return }
+        // "Kiểm tra lại (thông tin)" ngay sau một câu hỏi đường: hỏi lại đúng câu đó
+        if (route == "retry") {
+            val last = lastTraffic?.takeIf { System.currentTimeMillis() - it.at < 5 * 60_000 }
+            AiLog.add("Hỏi", utterance, "hiểu là: " + if (last != null) "kiểm tra lại đường tới ${last.dest}" else "kiểm tra lại (chưa có câu trước)")
+            if (last != null) { trafficSay { checkRoute(last.dest, last.from, last.ask, last.search) }; return }
+            askBack(AppConfig.fill("Dạ, {goi} muốn {xung} kiểm tra lại chuyện gì ạ?")); return
+        }
         wrongFrom?.let { (old, at) ->
             wrongFrom = null
             if (System.currentTimeMillis() - at < 90_000 && route != "stop" && route != "restart") learnMeaning(old, utterance)
@@ -290,7 +297,7 @@ class Assistant(
                 val d = utterance.trim().trimEnd('.', '?', '!').replace(Regex("(?i)^(dạ|ờ|ừ|à|vâng|đi|tới|đến|về|ra|vào|anh|tôi|muốn|đi tới|đi đến|đi về)\\s+"), "")
                     .replace(Regex("(?i)^(đi tới|đi đến|đi về|tới|đến|về|ra|vào)\\s+"), "").trim()
                 val ask = pendingAsk
-                trafficSay { app.traffic.checkRoute(d, null, ask) }
+                trafficSay { checkRoute(d, null, ask) }
             }
             "traffic_road" -> {
                 newsMode = false
@@ -395,7 +402,7 @@ class Assistant(
         trafficSay {
             val d = dest ?: extractQuery(utterance).first
             if (d.isNullOrBlank()) { pendingDest = ask to System.currentTimeMillis(); AppConfig.fill("Dạ, {goi} muốn đi tới đâu ạ?") }
-            else app.traffic.checkRoute(d, from, ask)
+            else checkRoute(d, from, ask)
         }
     }
 
@@ -405,7 +412,7 @@ class Assistant(
         val search = clarifiedQuery(dest, utterance)
         AiLog.add("Elantra", "tìm lại “$dest” với thông tin anh nói thêm", "tìm: $search")
         app.traffic.clearMissing() // chỉ ghép một lần, không quanh quẩn mãi một nơi
-        trafficSay { app.traffic.checkRoute(dest, null, ask, search).also { app.traffic.clearMissing() } }
+        trafficSay { checkRoute(dest, null, ask, search).also { app.traffic.clearMissing() } }
     }
 
     private fun trafficSay(block: suspend () -> String) {
@@ -1011,6 +1018,14 @@ class Assistant(
     /** Hỏi lại anh một câu cần trả lời. */
     private fun askBack(text: String) { reply(text); awaitingReply = true }
 
+    /** Câu hỏi đường gần nhất (để "kiểm tra lại" hỏi lại đúng câu đó). */
+    private class LastTraffic(val dest: String, val from: String?, val ask: Traffic.Ask, val search: String, val at: Long)
+    private var lastTraffic: LastTraffic? = null
+    private suspend fun checkRoute(dest: String, from: String?, ask: Traffic.Ask, search: String = dest): String {
+        lastTraffic = LastTraffic(dest, from, ask, search, System.currentTimeMillis())
+        return app.traffic.checkRoute(dest, from, ask, search)
+    }
+
     // ---------------- "Sai rồi": học ý đúng của anh ----------------
     private var lastHeardCmd: Pair<String, Long>? = null
     private var wrongFrom: Pair<String, Long>? = null
@@ -1087,7 +1102,7 @@ class Assistant(
             "llm" to "trò chuyện / câu hỏi chung", "headlines" to "đọc tin mới", "more" to "tìm tin khác", "topic" to "tin theo chủ đề",
             "refresh" to "cập nhật lại tin", "number" to "đọc bài theo số", "next" to "đọc bài tiếp", "pick" to "chọn bài theo mô tả",
             "route_best" to "hỏi tuyến đường hợp lý nhất", "place_clarify" to "nói thêm vị trí nơi đến", "dest_answer" to "trả lời nơi muốn đến",
-            "summarize" to "tóm tắt bài", "full" to "đọc toàn bộ bài", "misread" to "báo đọc nhầm", "wrong" to "báo hiểu sai", "stop" to "dừng đọc", "restart" to "khởi động lại", "weather" to "thời tiết", "traffic" to "giao thông (tin trên mạng)",
+            "summarize" to "tóm tắt bài", "full" to "đọc toàn bộ bài", "misread" to "báo đọc nhầm", "wrong" to "báo hiểu sai", "retry" to "kiểm tra lại", "stop" to "dừng đọc", "restart" to "khởi động lại", "weather" to "thời tiết", "traffic" to "giao thông (tin trên mạng)",
             "traffic_route" to "kiểm tra kẹt xe theo tuyến", "traffic_when" to "hỏi đoạn kẹt gần nhất", "traffic_where" to "hỏi đoạn nào đang kẹt", "traffic_road" to "hỏi một con đường trên tuyến đang chạy", "route_info" to "hỏi quãng đường, thời gian đi",
             "where" to "hỏi vị trí", "speed" to "hỏi tốc độ", "navigate" to "chỉ đường", "open_app" to "mở ứng dụng", "list_apps" to "danh sách ứng dụng",
             "remember" to "ghi nhớ", "forget" to "quên ghi nhớ", "instruction" to "lời dặn", "recall" to "nhắc lại ghi nhớ", "music" to "nhạc", "live" to "tra cứu mạng",
@@ -1150,6 +1165,8 @@ class Assistant(
             if (Regex("^(da |vang |u |uh |oke |ok )*(phai|dung|dung roi|phai roi|chinh no|chuan|chuan roi|dung vay|dung do|u|uh|vang|da|ok|oke|duoc|dung cho do|cho do)( roi| do| em| a| nha| day)*$").containsMatchIn(n)) return true
             return null
         }
+
+        private val RETRY = Regex("^((em|elantra|oi|a|ay|hay)\\s+)*(kiem tra|thu|hoi|xem|tim|tinh) lai( thong tin| lan nua| duong| tuyen| giup anh| giup| cho anh| di)*( em| nha| a| coi| xem)*$")
 
         private val MISREAD = Regex("^((em|elantra|oi|a|ay)\\s+)*(doc|noi) (nham|sai|lon|thua)( roi| doan (nay|do)| cho (nay|do)| (cai|cau) (nay|do)| (em|a|kia))*$|^nham roi|(doan|cau|cho) (nay|do|vua roi) (doc|noi) (nham|sai|thua)")
         private val FULL = Regex("(doc|nghe|ke) (het|toan bo|day du|nguyen|tron|tron ven|het ca) (ca )?(bai|noi dung)|(doc|nghe) (ca|het ca) bai|doc (chi tiet|ky) (bai|hon|tin)|doc (het|toan bo)$")
@@ -1218,8 +1235,8 @@ class Assistant(
         internal fun destOf(utterance: String): String? {
             val q = utterance.trim().trimEnd('.', '?', '!')
             val m = Regex("(?i)(?<!\\p{L})(?:đi đến|đi tới|đi về|đi ra|đi vào|đến|tới|về|ra|vào)\\s+(.+)$").find(q) ?: return null
-            var d = m.groupValues[1]
-            d = d.replace(Regex("(?i)\\s+(có|thế nào|ra sao|như thế nào|hiện|bây giờ|lúc này|hôm nay|không|nhé|nha|giúp|cho anh|cho em|với|đang|bị|sao rồi|thì sao|kẹt|tắc|đông|cách|mất|bao xa|bao lâu|mấy|bao nhiêu|còn|hết|xa không|là bao|thì|tầm|khoảng)(?!\\p{L}).*$"), "").trim()
+            var d = m.groupValues[1].substringBefore(',').substringBefore(';').trim() // "350 Ông Ích Khiêm, tình trạng đường…"
+            d = d.replace(Regex("(?i)\\s+(có|tình trạng|đường đi|thế nào|ra sao|như thế nào|hiện|bây giờ|lúc này|hôm nay|không|nhé|nha|giúp|cho anh|cho em|với|đang|bị|sao rồi|thì sao|kẹt|tắc|đông|cách|mất|bao xa|bao lâu|mấy|bao nhiêu|còn|hết|xa không|là bao|thì|tầm|khoảng)(?!\\p{L}).*$"), "").trim()
             val f = fold(d.lowercase())
             if (d.length < 2 || Regex("^(sao|the|nhu|nao|day|do|kia|dau|chua|roi)\\b").containsMatchIn(f)) return null
             return d
@@ -1247,6 +1264,7 @@ class Assistant(
                 RESTART.containsMatchIn(n) -> "restart"
                 MISREAD.containsMatchIn(n) && !isQuestion(n) -> "misread"
                 WRONG.containsMatchIn(n) -> "wrong"
+                RETRY.containsMatchIn(n) -> "retry"
                 remember != null && remember.groupValues.last().length > 4 -> "remember"
                 forget != null && forget.groupValues[1].length > 2 && !isQuestion(n) -> "forget"
                 isInstruction(n) -> "instruction"

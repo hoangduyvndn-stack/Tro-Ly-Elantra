@@ -111,3 +111,23 @@ class ConfirmAndWrongTest {
         assertTrue(Assistant.routeName("giá xe sai rồi hả") != "wrong")
     }
 }
+
+class AddressFixTest {
+    @Test fun destStopsAtComma() {
+        assertEquals("350 ông ích khiêm", Assistant.destOf("Tôi đang đi đến 350 ông ích khiêm,tình trạng đường đi như thế nào"))
+        assertEquals("350 điệp biên phủ", Assistant.destOf("Kiểm tra tình trạng đường đi đến 350 điệp biên phủ"))
+    }
+    @Test fun nearlyMatchesMisheardWord() {
+        assertTrue(Traffic.nameNearlyMatches("350 điệp biên phủ", "350 Điện Biên Phủ, Phường Thanh Khê, Thành phố Đà Nẵng"))
+        assertFalse(Traffic.nameNearlyMatches("350 điệp biên phủ", "64 Điện Biên Phủ, Phường Thanh Khê")) // sai số nhà
+        assertFalse(Traffic.nameNearlyMatches("ori garden", "English Garden"))
+        assertTrue(Traffic.nameMatches("350 ông ích khiêm", "350 Ông Ích Khiêm, Phường Thanh Khê"))
+    }
+    @Test fun shortAddressNoRepeat() {
+        assertEquals("350 Ông Ích Khiêm, Thanh Khê", Traffic.shortAddr("350, 350 Ông Ích Khiêm, Thanh Khê, Đà Nẵng 550000, Việt Nam"))
+    }
+    @Test fun retryRoute() {
+        assertEquals("retry", Assistant.routeName("Kiểm tra lại thông tin"))
+        assertEquals("retry", Assistant.routeName("thử lại đi em"))
+    }
+}

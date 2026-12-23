@@ -407,7 +407,14 @@ class Traffic(private val app: App) {
         val cands = parseSearch(body)
         val here = loc?.let { doubleArrayOf(it.latitude, it.longitude) }
         fun km(c: Place) = c.km?.let { "%.1f km".format(it) } ?: c.latLng?.let { p -> here?.let { "%.1f km".format(haversine(it, p) / 1000) } } ?: "?"
-        val good = cands.firstOrNull { nameMatches(nameKey, "${it.name} ${it.address}") }
+        var match = cands.firstOrNull { nameMatches(nameKey, "${it.name} ${it.address}") }
+        // Nghe nhầm một chữ ("350 điệp biên phủ"): nhận kết quả gần giống (số nhà phải đúng), đọc rõ tên thật để anh biết
+        if (match == null) cands.firstOrNull { nameNearlyMatches(nameKey, "${it.name} ${it.address}") }?.let { near ->
+            match = near
+            placeNote = AppConfig.fill("Dạ, {xung} tính tới ${shortAddr(near.label)} nha.")
+            AiLog.add("Vietmap", "“$dest” gần giống “${near.label}”", "nhận vì chỉ khác một chữ (có thể nghe nhầm)")
+        }
+        val good = match
         val tried = cands.take(3).joinToString(", ") { "${it.label} (${km(it)})" }.ifBlank { "không có kết quả" }
         if (good != null) {
             val p = good.latLng ?: placeLatLng(good.refId)
@@ -471,7 +478,16 @@ class Traffic(private val app: App) {
 
     private suspend fun fetch(loc: Location, dest: String): Trip = fetch(loc, dest, dest, false).first()
 
-    private suspend fun fetch(loc: Location, dest: String, search: String, alternatives: Boolean): List<Trip> = withContext(Dispatchers.IO) {
+    /** Mạng chập chờn: thử lại một lần sau 1,5 giây trước khi báo "mạng yếu". */
+    private suspend fun fetch(loc: Location, dest: String, search: String, alternatives: Boolean): List<Trip> =
+        try { fetchOnce(loc, dest, search, alternatives) } catch (e: NetworkFail) {
+            AiLog.add("Vietmap", "mạng chập chờn, thử lại", e.cause?.message.orEmpty())
+            delay(1500)
+            try { fetchOnce(loc, dest, search, alternatives) } catch (e2: NetworkFail) { throw ApiError(e2.message.orEmpty()) }
+        }
+    private class NetworkFail(msg: String, cause: Throwable) : ApiError(msg) { init { initCause(cause) } }
+
+    private suspend fun fetchOnce(loc: Location, dest: String, search: String, alternatives: Boolean): List<Trip> = withContext(Dispatchers.IO) {
         if (key.isBlank()) throw ApiError(AppConfig.fill("Dạ, {goi} chưa nhập khoá Vietmap trong Cấu hình, mục Tra cứu mạng ạ."))
         try {
             val to = findPlace(search, loc, nameKey = dest, confirmFuzzy = true)
@@ -491,7 +507,7 @@ class Traffic(private val app: App) {
             ts
         } catch (e: ApiError) { throw e } catch (e: Exception) {
             Log.w("Traffic", "fetch", e)
-            throw ApiError(AppConfig.fill("Dạ, mạng đang yếu nên {xung} chưa kiểm tra được đường ạ."))
+            throw NetworkFail(AppConfig.fill("Dạ, mạng đang yếu nên {xung} chưa kiểm tra được đường ạ."), e)
         }
     }
 
@@ -557,7 +573,9 @@ class Traffic(private val app: App) {
 
         /** "Nguyễn Thành Long, Nguyễn Thành Long, quận Liên Chiểu, Đà Nẵng, Việt Nam" → "đường Nguyễn Thành Long, quận Liên Chiểu". */
         fun shortAddr(label: String): String {
-            val parts = label.split(',').map { it.trim() }.filter { it.isNotBlank() && !it.equals("Việt Nam", true) && !it.matches(Regex("\\d{5,6}")) }.distinct()
+            val raw = label.split(',').map { it.trim() }.filter { it.isNotBlank() && !it.equals("Việt Nam", true) && !it.matches(Regex("\\d{5,6}")) }.distinct()
+            // "350, 350 Ông Ích Khiêm": bỏ phần đã nằm ở đầu phần sau
+            val parts = raw.filterIndexed { i, p -> raw.drop(i + 1).none { it.startsWith("$p ") } }
             val take = parts.take(2).toMutableList()
             if (take.isNotEmpty() && !take[0].any(Char::isDigit)) take[0] = roadLabel(take[0])
             return take.joinToString(", ").ifBlank { label }
@@ -570,6 +588,34 @@ class Traffic(private val app: App) {
                 .map { it.groupValues[1].trim() }.filter { it.length >= 2 }.toList()
 
         /** Tên kết quả có đủ các chữ chính của nơi anh nói không ("chung cư ori garden" cần "ori" và "garden"). */
+        /** Khớp gần đúng: mỗi chữ chính có trong kết quả, hoặc khác đúng một ký tự (nghe nhầm "điệp"/"điện"). Số phải khớp đúng. */
+        fun nameNearlyMatches(query: String, candidate: String): Boolean {
+            fun toks(x: String) = Assistant.fold(x.lowercase()).split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
+            val c = toks(candidate)
+            val all = toks(query)
+            val key = all.filter { it !in GENERIC }.ifEmpty { all }
+            if (key.size < 2) return false
+            var fuzzy = 0
+            for (k in key) {
+                if (k in c) continue
+                if (k.any(Char::isDigit) || k.length < 3) return false
+                if (c.none { it.length >= 3 && oneEdit(k, it) }) return false
+                fuzzy++
+            }
+            return fuzzy in 1..maxOf(1, key.size / 3)
+        }
+
+        private fun oneEdit(a: String, b: String): Boolean {
+            if (kotlin.math.abs(a.length - b.length) > 1) return false
+            var i = 0; var j = 0; var diff = 0
+            while (i < a.length && j < b.length) {
+                if (a[i] == b[j]) { i++; j++; continue }
+                if (++diff > 1) return false
+                when { a.length > b.length -> i++; a.length < b.length -> j++; else -> { i++; j++ } }
+            }
+            return diff + (a.length - i) + (b.length - j) <= 1
+        }
+
         fun nameMatches(query: String, candidate: String): Boolean {
             fun toks(x: String) = Assistant.fold(x.lowercase()).split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }
             val c = toks(candidate).toSet()
