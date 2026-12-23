@@ -36,15 +36,20 @@ class AutoMediaServiceTest {
         val root = browser.getLibraryRoot(null).await()
         assertTrue("root ok: ${root.resultCode}", root.resultCode == 0)
         val kids = browser.getChildren(root.value!!.mediaId, 0, 100, null).await()
-        assertEquals(3, kids.value!!.size)
-        for (id in listOf("root", "latest", "topics", "quick", "brief", "topic:xe", "khong-co", "a:http://x")) {
+        assertEquals(4, kids.value!!.size)
+        assertEquals("elantra", kids.value!![0].mediaId)
+        for (id in listOf("root", "elantra", "e_traffic", "e_listen", "shuffle", "latest", "topics", "quick", "brief", "topic:xe", "khong-co", "a:http://x")) {
             val r = browser.getItem(id).await()
             if (r.resultCode == 0) assertTrue(id, r.value!!.mediaMetadata.isBrowsable != null && r.value!!.mediaMetadata.isPlayable != null)
         }
         val quick = browser.getChildren("quick", 0, 100, null).await()
         assertEquals(2, quick.value!!.size)
         assertTrue("có nút Micro", browser.mediaButtonPreferences.any { it.sessionCommand?.customAction == "vn.duy.trolygiongnoi.MIC" })
-        browser.setMediaItem(quick.value!![0]); browser.prepare(); browser.play()
+        browser.setMediaItem(quick.value!![1]); browser.prepare(); browser.play()
+        shadowOf(Looper.getMainLooper()).idle()
+        val el = browser.getChildren("elantra", 0, 100, null).await()
+        assertEquals(3, el.value!!.size)
+        browser.setMediaItem(el.value!![1]); browser.prepare(); browser.play() // Đọc tin tức: làm mới rồi mở micro
         shadowOf(Looper.getMainLooper()).idle()
         browser.release()
     }
@@ -75,9 +80,9 @@ class AutoLegacyBrowserTest {
         b.connect()
         repeat(300) { if (kids != null || failed) return@repeat; shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
         assertTrue("failed=$failed connected=$connected", connected)
-        assertEquals(3, kids?.size)
+        assertEquals(4, kids?.size)
         // Android Auto hỏi lại từng mục (lần trước app sập ở đây)
-        for (id in listOf("root", "quick", "brief", "khong-co")) {
+        for (id in listOf("root", "elantra", "e_news", "quick", "brief", "khong-co")) {
             var done = false
             b.getItem(id, object : android.media.browse.MediaBrowser.ItemCallback() {
                 override fun onItemLoaded(item: android.media.browse.MediaBrowser.MediaItem?) { done = true }

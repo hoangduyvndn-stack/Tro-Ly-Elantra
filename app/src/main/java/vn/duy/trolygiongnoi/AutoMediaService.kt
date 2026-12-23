@@ -99,6 +99,20 @@ class AutoMediaService : MediaLibraryService() {
         v.listen()
     }
 
+    /** Mục Elantra: làm mới cuộc trò chuyện, vào thẳng chế độ anh chọn rồi nghe. */
+    private fun startMode(m: Assistant.Mode) {
+        voice?.stop()
+        val a = ensureAssistant()
+        a.cancel()
+        a.resetContext()
+        a.startMode(m)
+        startTalk(when (m) {
+            Assistant.Mode.TRAFFIC -> "Anh muốn đi đâu? Em kiểm tra đường liền…"
+            Assistant.Mode.NEWS -> "Anh muốn nghe tin gì? Tin mới, game, phim, xe…"
+            Assistant.Mode.CHAT -> "Em đang nghe anh nói…"
+        })
+    }
+
     /** Nút tiến trên vô lăng: mở micro nghe anh nói. */
     private fun wheelNext() = startTalk(keep = true)
 
@@ -150,7 +164,10 @@ class AutoMediaService : MediaLibraryService() {
         val byLink = unread.associateBy { it.link }
         latestIds.retainAll { it in byLink }
         if (latestIds.size < LATEST_SIZE) {
-            val pool = unread.take(LATEST_POOL).filter { it.link !in latestIds }.shuffled()
+            // Lấy đều các báo (mỗi báo tối đa phần bằng nhau trong các tin mới nhất), để báo ít tin vẫn có mặt
+            val bySrc = unread.groupBy { it.source }
+            val per = maxOf(8, LATEST_POOL / maxOf(1, bySrc.size))
+            val pool = bySrc.values.flatMap { it.take(per) }.filter { it.link !in latestIds }.shuffled()
             latestIds += pool.take(LATEST_SIZE - latestIds.size).map { it.link }
         }
         return latestIds.mapNotNull { byLink[it] }
@@ -194,10 +211,10 @@ class AutoMediaService : MediaLibraryService() {
                 .build()
         ).build()
 
-    private fun action(id: String, title: String, subtitle: String) = MediaItem.Builder()
+    private fun action(id: String, title: String, subtitle: String, art: android.net.Uri? = null) = MediaItem.Builder()
         .setMediaId(id)
         .setMediaMetadata(
-            MediaMetadata.Builder().setTitle(title).setSubtitle(subtitle)
+            MediaMetadata.Builder().setTitle(title).setSubtitle(subtitle).setArtworkUri(art)
                 .setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_NEWS).build()
         ).build()
 
@@ -216,9 +233,10 @@ class AutoMediaService : MediaLibraryService() {
 
     private fun children(parentId: String): List<MediaItem> = when {
         parentId == ROOT -> listOf(
+            folder(ELANTRA, "Elantra", "Giao thông, tin tức, trò chuyện", gridChildren = true),
             folder(LATEST, "Tin mới", "${app.news.articles.count { !ReadTracker.isRead(it.link) }} tin chưa nghe · chọn ngẫu nhiên"),
             folder(TOPICS, "Chủ đề", "Công nghệ, xe, game, phim"),
-            folder(QUICK, "Nghe nhanh", "Bản tin 5 tin, cập nhật tin"),
+            folder(QUICK, "Cập nhật", "Tải lại tin, trộn lại tin"),
         )
         parentId == LATEST -> latestArticles().map { articleItem(it) }
         parentId == TOPICS -> TOPIC_LIST.map { (key, name) -> folder(TOPIC + key, name) }
@@ -227,9 +245,14 @@ class AutoMediaService : MediaLibraryService() {
             // bài đã đọc vẫn còn nhưng xếp cuối danh sách
             NewsTags.match(NewsTags.parseQuery("tin về $name"), app.news.articles).list.take(30).map { articleItem(it) }
         }
+        parentId == ELANTRA -> listOf(
+            action(E_TRAFFIC, "Kiểm tra giao thông", "Nói nơi muốn đến, Elantra xem đường và kẹt xe", CarArt.tileUri(this, CarArt.Tile.TRAFFIC)),
+            action(E_NEWS, "Đọc tin tức", "Nói tin muốn nghe: tin mới, game, phim, xe…", CarArt.tileUri(this, CarArt.Tile.NEWS)),
+            action(E_LISTEN, "Lắng nghe", "Hỏi han, trò chuyện chuyện khác", CarArt.tileUri(this, CarArt.Tile.LISTEN)),
+        )
         parentId == QUICK -> listOf(
-            action(BRIEF, "Bản tin 5 tin mới", "Elantra đọc nhanh 5 tiêu đề"),
-            action(REFRESH, "Cập nhật tin mới", "Tải lại tin từ các trang báo"),
+            action(REFRESH, "Cập nhật lại tin mới nhất", "Tải lại toàn bộ tin từ các trang báo"),
+            action(SHUFFLE, "Trộn lại tin tức", "Xáo lại danh sách Tin mới"),
         )
         else -> emptyList()
     }.also { lastLists[parentId] = it }
@@ -247,6 +270,16 @@ class AutoMediaService : MediaLibraryService() {
             id == REFRESH -> {
                 app.scope.launch { app.news.refresh() }
                 AppConfig.text("dang_tai_tin")
+            }
+            id == SHUFFLE -> {
+                main.post { latestIds.clear(); notifyLists() }
+                AppConfig.fill("Dạ, {xung} trộn lại tin rồi, {goi} mở mục Tin mới để xem nha.")
+            }
+            id == E_TRAFFIC || id == E_NEWS || id == E_LISTEN -> {
+                // Không đọc gì: làm mới cuộc trò chuyện, chọn chế độ rồi mở micro
+                val m = when (id) { E_TRAFFIC -> Assistant.Mode.TRAFFIC; E_NEWS -> Assistant.Mode.NEWS; else -> Assistant.Mode.CHAT }
+                main.post { startMode(m) }
+                ""
             }
             id.startsWith(ART) -> {
                 val a = app.news.articles.firstOrNull { it.link == id.removePrefix(ART) }
@@ -266,7 +299,7 @@ class AutoMediaService : MediaLibraryService() {
     private fun itemFor(id: String): MediaItem? = when {
         id == ROOT -> folder(ROOT, "Trợ lý Elantra")
         id.startsWith(ART) -> app.news.articles.firstOrNull { it.link == id.removePrefix(ART) }?.let { articleItem(it) }
-        else -> (children(ROOT) + children(TOPICS) + children(QUICK)).firstOrNull { it.mediaId == id }
+        else -> (children(ROOT) + children(ELANTRA) + children(TOPICS) + children(QUICK)).firstOrNull { it.mediaId == id }
     }
 
     private fun resolve(item: MediaItem): List<MediaItem> {
@@ -278,7 +311,7 @@ class AutoMediaService : MediaLibraryService() {
             val a = app.news.articles.firstOrNull { it.link == id.removePrefix(ART) } ?: return listOf(item)
             return listOf(articleItem(a))
         }
-        return children(QUICK).filter { it.mediaId == id }.ifEmpty { listOfNotNull(itemFor(id)?.takeIf { it.mediaMetadata.isPlayable == true }) }
+        return (children(QUICK) + children(ELANTRA)).filter { it.mediaId == id }.ifEmpty { listOfNotNull(itemFor(id)?.takeIf { it.mediaMetadata.isPlayable == true }) }
     }
 
     private fun search(query: String): List<MediaItem> {
@@ -368,6 +401,11 @@ class AutoMediaService : MediaLibraryService() {
         private const val TOPICS = "topics"
         private const val TOPIC = "topic:"
         private const val QUICK = "quick"
+        private const val ELANTRA = "elantra"
+        private const val E_TRAFFIC = "e_traffic"
+        private const val E_NEWS = "e_news"
+        private const val E_LISTEN = "e_listen"
+        private const val SHUFFLE = "shuffle"
         private const val BRIEF = "brief"
         private const val REFRESH = "refresh"
         private const val ART = "a:"

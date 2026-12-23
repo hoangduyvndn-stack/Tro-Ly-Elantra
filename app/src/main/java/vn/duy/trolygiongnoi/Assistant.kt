@@ -199,6 +199,12 @@ class Assistant(
     enum class Mode { NEWS, TRAFFIC, CHAT }
     @Volatile var mode: Mode? = null; private set
 
+    /** Chọn chế độ từ mục Elantra trên xe (sau khi làm mới). Giao thông: câu anh nói tiếp là nơi muốn đến. */
+    fun startMode(m: Mode) {
+        setMode(m, "chọn trên màn hình xe")
+        if (m == Mode.TRAFFIC) { pendingAsk = Traffic.Ask.TRAFFIC; pendingDest = Traffic.Ask.TRAFFIC to System.currentTimeMillis() }
+    }
+
     private fun setMode(m: Mode, why: String) {
         if (mode == m) return
         AiLog.add("Chế độ", "${MODE_LABEL[m]} ($why)", if (mode == null) "bắt đầu cuộc trò chuyện" else "trước đó: ${MODE_LABEL[mode]}")
