@@ -51,6 +51,11 @@ doi_duong_phut_min = 5
 chuyen_dai_km = 50
 ket_nhe_phut = 15
 ket_nang_phut = 30
+ket_nang_phut_min = 5
+pho_ngan_km = 3
+ngan_dong_phut = 3
+ngan_ket_phut = 5
+ngan_nang_phut = 10
 tam_xet_km = 30
 canh_bao_pho_km = 3
 canh_bao_quoc_lo_km = 5
@@ -109,13 +114,26 @@ gop_doan_m = 200"""
         val delayPct = if (staticS > 0) delayS / staticS * 100 else 0.0
         val delayMin = (delayS / 60).roundToInt()
 
-        // Phần trăm chỉ có nghĩa khi chậm đủ nhiều phút: đường 500 m chậm 1 phút (67%) không phải kẹt
-        val busyByDelay = delayPct >= s["dong_xe_cham"] && delayS >= s["dong_xe_phut_min"] * 60
-        val jamByDelay = delayS >= s["ket_phut_min"] * 60
+        // Bảng Duy chốt (bản 0.30.2): mức kẹt chỉ xét theo thời gian chậm.
+        //  - Tuyến dưới 3 km: chỉ tính phút (đông ≥3, kẹt ≥5, kẹt nặng ≥10).
+        //  - Từ 3 km: đủ cả % và phút (đông ≥20% và 3 phút, kẹt ≥35% và 5 phút, nặng ≥60% và 5 phút).
+        //  - Chuyến trên 50 km: thêm kẹt ≥15 phút, nặng ≥30 phút.
+        //  Đoạn kẹt/chậm dài mà chậm ít thì chỉ lên tới "hơi đông".
+        val short = totalM < s["pho_ngan_km"] * 1000
+        val min = delayS / 60
         var level = Level.CLEAR
-        if (busyByDelay || slowPct >= s["dong_xe_slow"]) level = Level.BUSY
-        if ((jamByDelay && delayPct >= s["ket_nhe_cham"]) || jamPct >= s["ket_nhe_doan"] || (longTrip && delayMin >= s["ket_nhe_phut"])) level = Level.LIGHT
-        if ((jamByDelay && delayPct >= s["ket_nang_cham"]) || jamPct >= s["ket_nang_doan"] || (longTrip && delayMin >= s["ket_nang_phut"])) level = Level.HEAVY
+        if (short) {
+            if (min >= s["ngan_dong_phut"]) level = Level.BUSY
+            if (min >= s["ngan_ket_phut"]) level = Level.LIGHT
+            if (min >= s["ngan_nang_phut"]) level = Level.HEAVY
+        } else {
+            if (delayPct >= s["dong_xe_cham"] && min >= s["dong_xe_phut_min"]) level = Level.BUSY
+            if (delayPct >= s["ket_nhe_cham"] && min >= s["ket_phut_min"]) level = Level.LIGHT
+            if (delayPct >= s["ket_nang_cham"] && min >= s["ket_nang_phut_min"]) level = Level.HEAVY
+        }
+        if (longTrip && delayMin >= s["ket_nhe_phut"] && level < Level.LIGHT) level = Level.LIGHT
+        if (longTrip && delayMin >= s["ket_nang_phut"]) level = Level.HEAVY
+        if (level == Level.CLEAR && (slowPct >= s["dong_xe_slow"] || jamPct >= s["ket_nhe_doan"])) level = Level.BUSY
 
         // Bán kính cảnh báo theo tốc độ: phố 3 km, quốc lộ 5 km, cao tốc 8 km
         val city = when {
@@ -131,7 +149,8 @@ gop_doan_m = 200"""
         val att = jams.firstOrNull { it.startM - posM <= radius }
         val attDist = att?.let { (it.startM - posM).coerceAtLeast(0.0) } ?: 0.0
         val heavyLen = if (city) s["doan_nang_pho_m"] else s["doan_nang_m"]
-        val attHeavy = att != null && (att.len >= heavyLen || att.len >= totalM * s["doan_nang_pct"] / 100)
+        // Chỉ nói "đoạn kẹt nặng" khi cả tuyến đang ở mức kẹt nặng
+        val attHeavy = att != null && level == Level.HEAVY && (att.len >= heavyLen || att.len >= totalM * s["doan_nang_pct"] / 100)
 
         return Verdict(
             level = level, delayMin = delayMin, delayPct = delayPct.roundToInt(),

@@ -293,9 +293,11 @@ class Traffic(private val app: App) {
         val j = v.attention ?: return ""
         val road = roadAt(t, j)?.let { " ở $it" } ?: ""
         val len = TrafficRules.distText(j.len)
-        return if (v.attentionDistM < 150) " Chú ý, {goi} đang vào đoạn kẹt$road, dài khoảng $len.".let { AppConfig.fill(it) }
+        // Cả tuyến chỉ hơi đông (chậm ít) thì gọi là "đoạn xe đông", không gọi là kẹt
+        val what = if (v.level < TrafficRules.Level.LIGHT) "đoạn xe đông" else "đoạn kẹt"
+        return if (v.attentionDistM < 150) " Chú ý, {goi} đang vào $what$road, dài khoảng $len.".let { AppConfig.fill(it) }
         else if (v.attentionHeavy) AppConfig.fill(" Chú ý, còn khoảng ${TrafficRules.distText(v.attentionDistM)} nữa là tới đoạn kẹt nặng$road, dài khoảng $len.")
-        else AppConfig.fill(" Còn khoảng ${TrafficRules.distText(v.attentionDistM)} nữa có đoạn kẹt$road, dài khoảng $len.")
+        else AppConfig.fill(" Còn khoảng ${TrafficRules.distText(v.attentionDistM)} nữa có $what$road, dài khoảng $len.")
     }
 
     // ---------------- Tự kiểm tra lại cho chuyến dài ----------------

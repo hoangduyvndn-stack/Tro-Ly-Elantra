@@ -39,18 +39,28 @@ class TrafficRulesTest {
     }
 
     @Test fun cityLevels() {
-        // 10 km trong phố, bình thường 20 phút (mức nới từ 0.30)
-        assertEquals(Level.CLEAR, TrafficRules.judge(10_000.0, 1380.0, 1200.0, emptyList()).level) // chậm 15%: không còn báo đông
-        assertEquals(Level.BUSY, TrafficRules.judge(10_000.0, 1500.0, 1200.0, emptyList()).level) // chậm 25%, 5 phút
-        assertEquals(Level.CLEAR, TrafficRules.judge(10_000.0, 1200.0, 1200.0, listOf(iv(0.0, 3500.0, Speed.SLOW))).level) // xe đông 35% quãng
+        // Từ 3 km: 10 km, bình thường 20 phút — đủ cả % và phút
+        assertEquals(Level.CLEAR, TrafficRules.judge(10_000.0, 1380.0, 1200.0, emptyList()).level) // chậm 15%
+        assertEquals(Level.BUSY, TrafficRules.judge(10_000.0, 1500.0, 1200.0, emptyList()).level) // 25%, 5 phút
+        assertEquals(Level.LIGHT, TrafficRules.judge(10_000.0, 1680.0, 1200.0, emptyList()).level) // 40%
+        assertEquals(Level.HEAVY, TrafficRules.judge(10_000.0, 1920.0, 1200.0, emptyList()).level) // 60%
+        // Đoạn kẹt/chậm dài mà chậm ít: chỉ "hơi đông"
         assertEquals(Level.BUSY, TrafficRules.judge(10_000.0, 1200.0, 1200.0, listOf(iv(0.0, 5500.0, Speed.SLOW))).level)
-        assertEquals(Level.LIGHT, TrafficRules.judge(10_000.0, 1680.0, 1200.0, emptyList()).level) // chậm 40%
-        assertEquals(Level.CLEAR, TrafficRules.judge(10_000.0, 1200.0, 1200.0, listOf(iv(6000.0, 6600.0, Speed.JAM))).level) // kẹt 6%: bỏ qua
-        assertEquals(Level.LIGHT, TrafficRules.judge(10_000.0, 1200.0, 1200.0, listOf(iv(6000.0, 7200.0, Speed.JAM))).level) // kẹt 12%
-        val heavy = TrafficRules.judge(10_000.0, 1920.0, 1200.0, emptyList()) // chậm 60%
-        assertEquals(Level.HEAVY, heavy.level)
-        assertTrue(!TrafficRules.judge(10_000.0, 1740.0, 1200.0, emptyList()).suggestDetour) // chậm 45%: chưa khuyên đổi đường
-        assertTrue(TrafficRules.judge(10_000.0, 1900.0, 1200.0, emptyList()).suggestDetour) // chậm 58%
+        assertEquals(Level.BUSY, TrafficRules.judge(10_000.0, 1200.0, 1200.0, listOf(iv(2000.0, 5000.0, Speed.JAM))).level)
+        assertTrue(!TrafficRules.judge(10_000.0, 1740.0, 1200.0, emptyList()).suggestDetour) // 45%
+        assertTrue(TrafficRules.judge(10_000.0, 1900.0, 1200.0, emptyList()).suggestDetour) // 58%
+    }
+
+    @Test fun duyExampleRoutes() {
+        // 89 Nguyễn Chí Thanh: 2,5 km, chậm 1 phút, kẹt 1892 m → hơi đông, không nói "kẹt nặng"
+        val a = TrafficRules.judge(2_500.0, 420.0, 360.0, listOf(iv(300.0, 2192.0, Speed.JAM)))
+        assertEquals(Level.BUSY, a.level); assertTrue(!a.attentionHeavy)
+        // Crowne Plaza: 7,9 km, chậm 3 phút (19%), kẹt 1089 m → hơi đông
+        val b = TrafficRules.judge(7_900.0, 1128.0, 948.0, listOf(iv(3000.0, 4089.0, Speed.JAM)))
+        assertEquals(Level.BUSY, b.level); assertTrue(!b.attentionHeavy)
+        // Dưới 3 km chỉ tính phút: chậm 5 phút là kẹt, 10 phút là kẹt nặng
+        assertEquals(Level.LIGHT, TrafficRules.judge(2_000.0, 600.0, 300.0, emptyList()).level)
+        assertEquals(Level.HEAVY, TrafficRules.judge(2_000.0, 900.0, 300.0, emptyList()).level)
     }
 
     @Test fun oldSavedThresholdsAreIgnored() {
@@ -67,15 +77,16 @@ class TrafficRulesTest {
         // Kẹt 7 km ở km 100: ngoài tầm 30 km phía trước nên không tính
         val far = TrafficRules.judge(150_000.0, 7200.0, 7200.0, listOf(iv(100_000.0, 107_000.0, Speed.JAM)))
         assertEquals(Level.CLEAR, far.level)
-        // Đi tới km 80 thì đoạn đó nằm trong tầm → kẹt nặng (7/30 = 23%)
+        // Đi tới km 80 thì đoạn đó nằm trong tầm, nhưng không chậm thêm phút nào → chỉ hơi đông
         val near = TrafficRules.judge(150_000.0, 7200.0, 7200.0, listOf(iv(100_000.0, 107_000.0, Speed.JAM)), posM = 80_000.0)
-        assertEquals(Level.HEAVY, near.level)
+        assertEquals(Level.BUSY, near.level)
     }
 
     @Test fun attentionRadiusBySpeed() {
         val jam = listOf(Interval(5_000.0, 6_200.0, Speed.JAM))
         assertNull(TrafficRules.judge(12_000.0, 1500.0, 1400.0, jam, speedKmh = 30.0).attention) // phố: 3 km
-        val hw = TrafficRules.judge(120_000.0, 5000.0, 4900.0, jam, speedKmh = 90.0) // cao tốc: 8 km
+        val hw = TrafficRules.judge(120_000.0, 6800.0, 4900.0, jam, speedKmh = 90.0) // cao tốc: 8 km, cả tuyến kẹt nặng (chậm 31 phút)
+        assertTrue(!TrafficRules.judge(120_000.0, 5000.0, 4900.0, jam, speedKmh = 90.0).attentionHeavy) // chậm ít: không nói kẹt nặng
         assertNotNull(hw.attention); assertTrue(hw.attentionHeavy); assertEquals(5000.0, hw.attentionDistM, 1.0)
     }
 

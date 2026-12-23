@@ -1,8 +1,8 @@
 {
-  "versionCode": 41,
-  "versionName": "0.30.1",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.30.1.apk",
-  "notes": "Sửa tìm địa chỉ: tên nơi đến không còn dính phần sau dấu phẩy; nghe nhầm một chữ (350 điệp biên phủ) vẫn nhận đúng 350 Điện Biên Phủ và đọc rõ tên; không đọc lặp số nhà; \"kiểm tra lại\" hỏi lại đúng câu đường vừa rồi; mạng chập chờn thì tự thử lại một lần.",
+  "versionCode": 42,
+  "versionName": "0.30.2",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.30.2.apk",
+  "notes": "Mức kẹt xe theo bảng anh chốt: tuyến dưới 3 km chỉ tính phút chậm (đông 3, kẹt 5, nặng 10 phút); từ 3 km cần đủ % và phút. Đoạn kẹt dài mà chậm ít chỉ báo \"hơi đông\"; chỉ nói \"đoạn kẹt nặng\" khi cả tuyến kẹt nặng.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",
