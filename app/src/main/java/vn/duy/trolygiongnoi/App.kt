@@ -43,6 +43,7 @@ class App : Application() {
     lateinit var asr: VietAsr; private set
     lateinit var memory: MemoryStore; private set
     val traffic by lazy { Traffic(this) }
+    val manual by lazy { ManualStore(this) }
     val gemini = GeminiClient()
     val tagger by lazy { NewsTagger(this) }
 
@@ -67,6 +68,7 @@ class App : Application() {
         llmFast = LlmManager(this, LlmManager.E2B)
         llmSmart = LlmManager(this, LlmManager.E4B)
         memory = MemoryStore(this)
+        scope.launch(Dispatchers.IO) { runCatching { manual.preload() } }
         thermal = ThermalGuard(this).also { it.start() }
         voice = VoiceProfile(this)
         asr = VietAsr(this)

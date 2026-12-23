@@ -21,7 +21,7 @@ import kotlinx.coroutines.cancel
 
 /** Màn hình Cấu hình: các mục thu gọn theo nhóm việc. Lưu là có hiệu lực ngay. */
 class ConfigActivity : Activity() {
-    private companion object { const val REQ_CAR_ART = 41 }
+    private companion object { const val REQ_CAR_ART = 41; const val REQ_MANUAL = 42 }
 
 
     private val inputs = linkedMapOf<String, () -> String>()
@@ -134,6 +134,19 @@ class ConfigActivity : Activity() {
             box.addView(button("Cho phép app tự bật lên khi lên xe") {
                 startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName")))
             }.withTopMargin())
+        }
+
+        // Trên xe: sổ tay hướng dẫn sử dụng (file JSON rút gọn, chỉ nằm trong máy)
+        sections[AppConfig.G_CAR]?.let { box ->
+            manualInfo = muted("")
+            box.addView(manualInfo)
+            updateManualInfo()
+            box.addView(button("Nạp sổ tay xe (file .json)") {
+                runCatching {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_MANUAL)
+                }
+            }.withTopMargin())
+            box.addView(button("Xoá sổ tay xe khỏi máy") { (application as App).manual.clear(); updateManualInfo() }.withTopMargin())
         }
 
         // Bộ nhớ
@@ -387,12 +400,32 @@ class ConfigActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_MANUAL && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            manualInfo?.text = "Đang nạp sổ tay…"
+            val app = application as App
+            lifecycleScopeLaunch {
+                val err = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.manual.import(uri) }
+                updateManualInfo()
+                if (err != null) manualInfo?.text = "Không nạp được sổ tay: $err"
+            }
+        }
         if (requestCode == REQ_CAR_ART && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             val ok = CarArt.saveCustom(this, uri)
             updateCarArtInfo()
             if (!ok) carArtInfo?.text = "Không đọc được ảnh này, anh chọn ảnh khác nhé."
         }
+    }
+
+    private var manualInfo: TextView? = null
+    private fun updateManualInfo() {
+        val m = (application as App).manual
+        manualInfo?.text = if (!m.loaded) "Sổ tay xe: chưa nạp. Nạp file sổ tay rút gọn để hỏi về xe, ví dụ \"áp suất lốp bao nhiêu\", \"đèn báo này là gì\"."
+        else lifecycleScopeLaunch {
+            val n = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { m.chunkCount }
+            manualInfo?.text = "Sổ tay xe: đã nạp ($n đoạn). ${m.name}"
+        }.let { "Sổ tay xe: đang mở…" }
     }
 
     private fun button(label: String, onClick: () -> Unit) = Button(this).apply {

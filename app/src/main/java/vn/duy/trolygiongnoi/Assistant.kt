@@ -7,6 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.Normalizer
 
@@ -130,7 +131,7 @@ class Assistant(
             }
         }
         val webOn = AppConfig.bool("tra_cuu_mang")
-        var route = routeName(utterance, newsMode, webOn)
+        var route = routeName(utterance, newsMode, webOn, app.manual.loaded)
         // "Sai rồi": câu trước em hiểu sai → hỏi ý đúng, câu anh nói tiếp sẽ được nhớ thay cho câu cũ
         if (route == "wrong") { askWhatMeant(utterance); return }
         // "Kiểm tra lại (thông tin)" ngay sau một câu hỏi đường: hỏi lại đúng câu đó
@@ -281,6 +282,7 @@ class Assistant(
             "list_apps" -> listApps()
             "open_app" -> openApp(OPEN_APP.find(q)!!.groupValues.last())
             "weather" -> { newsMode = false; webAnswer(utterance, Web.WEATHER) }
+            "manual" -> { newsMode = false; manualAnswer(utterance) }
             "traffic" -> {
                 newsMode = false
                 // Có Vietmap thì chỉ một cách kiểm tra đường: theo tuyến. Chưa biết đi đâu thì hỏi lại (không đọc tin giao thông chung chung)
@@ -454,6 +456,29 @@ class Assistant(
                 }
             }
         })
+    }
+
+    // ---------------- Sổ tay xe ----------------
+
+    /** Hỏi về chiếc xe: tìm đoạn trong sổ tay anh đã nạp, Gemini → E4B trả lời kèm số trang. */
+    private fun manualAnswer(utterance: String) {
+        speaker.begin(streaming = true)
+        onText("…")
+        job = scope.launch {
+            val hits = withContext(Dispatchers.Default) { app.manual.search(utterance, 5) }
+            AiLog.add("Sổ tay", "tìm: $utterance", hits.joinToString(", ") { "trang ${it.chunk.page} (%.1f)".format(it.score) }.ifBlank { "không thấy đoạn nào" })
+            val text = if (hits.isEmpty() || hits[0].score < 2.0) {
+                AppConfig.fill("Dạ, sổ tay của xe không nói về chuyện này ạ.")
+            } else {
+                val prompt = "Đoạn trích sổ tay:\n" + ManualStore.context(hits, 7000) +
+                    "Câu hỏi của chủ xe (nhận dạng giọng nói, có thể nghe nhầm): \"$utterance\""
+                val wait = AppConfig.int("gemini_cho_ms", 2500).toLong().coerceIn(4000, 15000)
+                brainAsk("sổ tay xe", ManualStore.SYSTEM, prompt, 260, wait, 40_000)?.trim()?.takeIf { it.isNotBlank() }
+                    ?: AppConfig.fill("Dạ, {xung} chưa hỏi được AI, nhưng " + (if (hits[0].chunk.priority) "catalogue có nói về việc này" else "sổ tay nói về việc này ở trang ${hits[0].chunk.page}") +
+                        (if (hits[0].chunk.title.isNotBlank()) ", mục ${hits[0].chunk.title}" else "") + " ạ.")
+            }
+            onText(text); speaker.append(ManualStore.speakablePages(text)); speaker.endStream()
+        }
     }
 
     // ---------------- GPS & ứng dụng khác ----------------
@@ -1064,7 +1089,7 @@ class Assistant(
         fun domainOf(route: String): Mode? = when (route) {
             in NEWS_ROUTES -> Mode.NEWS
             in TRAFFIC_ROUTES -> Mode.TRAFFIC
-            "weather", "live" -> Mode.CHAT
+            "weather", "live", "manual" -> Mode.CHAT
             else -> null
         }
 
@@ -1251,7 +1276,7 @@ class Assistant(
          * Phân loại câu nói thành một việc cụ thể. Luật chỉ bắt các lệnh rõ ràng; câu hỏi thường ("bao nhiêu",
          * "từ … đến …", "là gì"...) đều chuyển cho AI ("llm").
          */
-        fun routeName(utterance: String, newsMode: Boolean = false, webOn: Boolean = true): String {
+        fun routeName(utterance: String, newsMode: Boolean = false, webOn: Boolean = true, manualOn: Boolean = false): String {
             val q = utterance.trim().lowercase()
             val n = fold(q)
             val nn = newsNeutral(n)
@@ -1282,6 +1307,7 @@ class Assistant(
                 SPEED.containsMatchIn(n) && !ROUTE.containsMatchIn(n) -> "speed"
                 LIST_APPS.containsMatchIn(n) -> "list_apps"
                 OPEN_APP.find(q) != null && !newsish && !isQuestion(n) -> "open_app"
+                manualOn && !Regex("\\b(tin|tin tuc|doc|bai bao|chu de|tieu de)\\b").containsMatchIn(n) && ManualStore.isCarQuestion(n) -> "manual"
                 webOn && WEATHER.containsMatchIn(n) -> "weather"
                 webOn && TRAFFIC.containsMatchIn(n) && !ROUTE_QUESTION.containsMatchIn(n.replace(Regex("the nao|ra sao|nhu the nao"), "")) -> "traffic"
                 REFRESH.containsMatchIn(nn) -> "refresh"

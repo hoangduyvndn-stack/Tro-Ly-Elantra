@@ -1,8 +1,8 @@
 {
-  "versionCode": 43,
-  "versionName": "0.30.3",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.30.3.apk",
-  "notes": "VnExpress đọc trọn bài (trước chỉ lấy được câu mở đầu). Bài chỉ có video, ít chữ thì không lưu. Cảnh báo đoạn kẹt nặng phía trước xét riêng từng đoạn (đoạn đó tự làm chậm từ 3 phút, hoặc có từ 300 m kẹt cứng). Hiểu \"bật tivi số 1\" = đọc tin số 1, \"đọc trọng bài\" = đọc trọn bài.",
+  "versionCode": 44,
+  "versionName": "0.31.0",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.31.0.apk",
+  "notes": "Hỏi về xe theo sổ tay: nạp file sổ tay rút gọn trong Cấu hình, mục Trên xe, rồi hỏi như \"áp suất lốp bao nhiêu\", \"đèn báo này là gì\". Catalogue bản N Line được kiểm tra trước, câu trả lời có số trang.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",
