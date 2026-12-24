@@ -434,9 +434,9 @@ class Assistant(
 
     private fun webAnswer(utterance: String, kind: Web) {
         val intro = when (kind) {
-            Web.WEATHER -> AppConfig.fill("Dạ, {xung} xem thời tiết liền.")
+            Web.WEATHER -> null
             Web.TRAFFIC -> AppConfig.fill("Dạ, {xung} xem tình hình giao thông liền.")
-            Web.LIVE -> AppConfig.fill("Dạ, để {xung} tra trên mạng.")
+            Web.LIVE -> null
         }
         askLlm(utterance, withNews = false, fresh = true, intro = intro, timeLead = kind == Web.WEATHER, fetch = {
             val (place, query) = extractQuery(utterance)
@@ -472,17 +472,18 @@ class Assistant(
             val webOn = AppConfig.bool("tra_cuu_mang")
             val askedWeb = WEB_ASK.containsMatchIn(n)
             // Tra mạng chạy song song với tìm trong sách; chậm quá thì bỏ (anh đang lái)
-            val web = if (webOn) async {
-                withTimeoutOrNull(if (askedWeb) 12_000L else 6_000L) {
+            val web = if (webOn && askedWeb) async {
+                withTimeoutOrNull(15_000L) {
                     runCatching { tools.search(ManualStore.webQuery(utterance), readPages = 1) }.getOrNull()
                 }
             } else null
+            val waiter = if (web != null) launch { delay(WAIT_MS); speaker.append(AppConfig.fill(WAIT_PHRASE)) } else null
             val query = ManualStore.expand(utterance)
             val hits = withContext(Dispatchers.Default) { app.manual.search(query, 5) }
             val book = hits.takeIf { it.isNotEmpty() && it[0].score >= 2.0 }.orEmpty()
             AiLog.add("Sổ tay", "tìm: $query", hits.joinToString(", ") { "trang ${it.chunk.page} (%.1f)".format(it.score) }.ifBlank { "không thấy đoạn nào" })
             val webText = web?.await()?.takeIf { it.isNotBlank() }?.take(3000)
-            AiLog.add("Tra mạng", if (webText == null) "không có kết quả (hoặc quá lâu)" else "có kết quả để đối chiếu", webText?.take(300).orEmpty())
+            if (web != null) AiLog.add("Tra mạng", if (webText == null) "không có kết quả (hoặc quá lâu)" else "có kết quả để đối chiếu", webText?.take(300).orEmpty())
             val wait = AppConfig.int("gemini_cho_ms", 2500).toLong().coerceIn(8000, 15000)
             val ask = "Câu hỏi của chủ xe (nhận dạng giọng nói, có thể nghe nhầm): \"$utterance\""
             var text: String? = null
@@ -507,6 +508,7 @@ class Assistant(
                 val general = brainAsk("hỏi về xe (ngoài sổ tay)", ManualStore.GENERAL_SYSTEM, ask, 220, wait, 30_000)?.trim()
                 text = general?.takeIf { it.isNotBlank() } ?: AppConfig.fill("Dạ, sổ tay của xe không nói về chuyện này ạ.")
             }
+            waiter?.cancel()
             onText(text); speaker.append(ManualStore.speakablePages(text)); speaker.endStream()
         }
     }
@@ -945,6 +947,8 @@ class Assistant(
         job = scope.launch {
             val full = StringBuilder()
             var spoken = 0
+            // Tra mạng mà quá 5 giây chưa có chữ nào thì báo anh chờ
+            val waiter = if (fetch != null) launch { delay(WAIT_MS); if (full.isEmpty()) speaker.append(AppConfig.fill(WAIT_PHRASE)) } else null
             try {
                 if (fetch != null) {
                     val data = runCatching { fetch() }.getOrDefault("").trim().take(MAX_WEB_CHARS)
@@ -958,6 +962,7 @@ class Assistant(
                 }
                 fun tidy(x: String) = if (display == null) AppConfig.stripName(sanitize(x)) else sanitize(x)
                 fun consume(delta: String) {
+                    waiter?.cancel()
                     full.append(delta)
                     val clean = tidy(full.toString())
                     onText(clean)
@@ -1023,6 +1028,7 @@ class Assistant(
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 speaker.append(AppConfig.fill("Dạ {xung} bị trục trặc chút xíu: ${t.message ?: "không rõ lỗi"}"))
             } finally {
+                waiter?.cancel()
                 speaker.endStream()
             }
         }
@@ -1186,9 +1192,13 @@ class Assistant(
         internal val OPEN_APP = Regex("^(?:hãy |em |giúp anh |mở giúp anh )?(?:mở|bật|khởi động)\\s+(?:ứng dụng |app )?(.{2,30})$")
         internal val WEATHER = Regex("thoi tiet|troi (co |dang |se )?(mua|nang|lanh|nong|am|dep|ret)|co mua (khong|ko)|\\bmua khong\\b|du bao (thoi tiet|mua|bao)|nhiet do (ngoai troi|hom nay|ngay mai|bay gio|hien tai|o |tai )|(hom nay|ngay mai|bay gio|ngoai troi)\\b.*\\bbao nhieu do\\b")
         internal val TRAFFIC = Regex("giao thong|ket xe|ket duong|tac duong|un tac|tac nghen|tai nan|ngap (nuoc|duong)|duong .*(the nao|ra sao|thong thoang|dong khong|co ket)|cao toc .*(the nao|ra sao)")
-        internal val LIVE = Regex("gia (xang|dau|vang|usd|do la|bac|bitcoin|ca phe|tieu)|ty gia|ket qua (tran|xo so|bong da)|lich thi dau|ai thang|ti so|ty so|(hom nay|bay gio|hien nay|luc nay).*(gia|bao nhieu|ket qua|dien ra|xay ra|mo cua|dong cua)|tra (cuu|tren mang|google)|tim (tren mang|giup)")
+        internal val LIVE = Regex("gia (xang|dau|vang|usd|do la|bac|bitcoin|ca phe|tieu)|ty gia|ket qua (tran|xo so|bong da)|lich thi dau|ai thang|ti so|ty so|(hom nay|bay gio|hien nay|luc nay).*(gia|bao nhieu|ket qua|dien ra|xay ra|mo cua|dong cua)|tra (cuu|tren mang|google)|tim (tren mang|giup)|kiem tra (lai )?(thong tin )?(tren )?(mang|google|internet)")
+        private const val WAIT_MS = 5000L
+        /** Lời Duy chọn khi phải chờ tra mạng. */
+        private const val WAIT_PHRASE = "Mình đang kiếm thông tin, {goi} chờ chút nhé."
+
         /** Anh dặn rõ là tìm trên mạng: không trả lời bằng sổ tay. */
-        internal val WEB_ASK = Regex("\\b(tra (cuu )?(tren )?(mang|google|internet)|tim (kiem )?(tren )?(mang|google|internet)|len mang|search)\\b")
+        internal val WEB_ASK = Regex("\\b(tra (cuu )?(tren )?(mang|google|internet)|tim (kiem )?(thong tin )?(tren )?(mang|google|internet)|kiem tra (lai )?(thong tin )?(tren )?(mang|google|internet)|len mang|search)\\b")
         private val NAVIGATE = Regex("chi duong|dan duong|mo ban do|mo google map|dan duong")
         private const val MAX_TITLE_WORDS = 20
         private val SINGLE_PICK = Regex("\\b(chon|doc|nghe|mo) (bai|tin)\\b(?! cac)|\\bbai (ve|noi ve)")
@@ -1341,7 +1351,7 @@ class Assistant(
                 SPEED.containsMatchIn(n) && !ROUTE.containsMatchIn(n) -> "speed"
                 LIST_APPS.containsMatchIn(n) -> "list_apps"
                 OPEN_APP.find(q) != null && !newsish && !isQuestion(n) -> "open_app"
-                manualOn && !Regex("\\b(tin|tin tuc|doc|bai bao|chu de|tieu de)\\b").containsMatchIn(n) && ManualStore.isCarQuestion(n) -> "manual"
+                manualOn && !Regex("(?<!thong )\\b(tin|tin tuc|doc|bai bao|chu de|tieu de)\\b").containsMatchIn(n) && ManualStore.isOwnCarQuestion(n) -> "manual"
                 webOn && WEATHER.containsMatchIn(n) -> "weather"
                 webOn && TRAFFIC.containsMatchIn(n) && !ROUTE_QUESTION.containsMatchIn(n.replace(Regex("the nao|ra sao|nhu the nao"), "")) -> "traffic"
                 REFRESH.containsMatchIn(nn) -> "refresh"

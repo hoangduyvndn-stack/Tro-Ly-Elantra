@@ -123,6 +123,13 @@ class ManualStore(private val ctx: Context) {
         private val HOWTO = Regex("\\b(lam (sao|the nao) (de )?|cach (bat|tat|mo|dung|chinh|cai|xai|kich hoat)|o dau tren xe|nghia la gi|bao hieu gi|y nghia)\\b")
         private val PART = Regex("\\b(den|nut|cong tac|guong|ghe|cua|kinh|cop|capo|dong ho|man hinh|loa|phanh|ga|so|lop|banh|xang|dau)\\b")
 
+        /** Anh nói rõ là xe của mình (hoặc chiếc Elantra N Line), hay nhắc tới sổ tay/catalogue. */
+        private val OWN_CAR = Regex("\\b(xe (cua )?(toi|anh|minh|em|nha)|chiec xe (nay|cua (toi|anh|minh))|tren xe (toi|anh|minh|nay)|elantra|n ?line|cn7)\\b")
+        private val BOOK = Regex("\\b(so tay huong dan|sach huong dan|huong dan su dung|hdsd|catalog|catalogue|ca ta log)\\b")
+
+        /** Chỉ tra catalogue/sổ tay khi câu hỏi về chính xe anh. */
+        fun isOwnCarQuestion(n: String): Boolean = BOOK.containsMatchIn(n) || (OWN_CAR.containsMatchIn(n) && isCarQuestion(n))
+
         fun isCarQuestion(n: String): Boolean = CAR_Q.containsMatchIn(n) || (HOWTO.containsMatchIn(n) && PART.containsMatchIn(n))
 
         const val NOT_IN_BOOK = "KHONG_CO_TRONG_SACH"

@@ -1,8 +1,8 @@
 {
-  "versionCode": 46,
-  "versionName": "0.31.2",
-  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.31.2.apk",
-  "notes": "Thời tiết: mở đầu ngắn \"Lúc … giờ, ngày … tháng …\" rồi vào nội dung, không đọc năm, không nói nguồn tham khảo.",
+  "versionCode": 47,
+  "versionName": "0.31.3",
+  "apkUrl": "https://raw.githubusercontent.com/hoangduyvndn-stack/Tro-Ly-Elantra/apk/TroLyElantra-v0.31.3.apk",
+  "notes": "Chỉ tra sổ tay/catalogue khi anh hỏi về xe của anh; chỉ tra mạng khi anh nói \"kiểm tra thông tin trên mạng\". Chờ quá 5 giây thì báo anh chờ.",
   "sources": [
     "https://vietgame.asia/tin-game/",
     "https://genk.vn/",

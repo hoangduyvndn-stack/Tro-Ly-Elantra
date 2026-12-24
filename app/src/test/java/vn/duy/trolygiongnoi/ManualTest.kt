@@ -30,9 +30,11 @@ class ManualTest {
     @Test fun routesCarQuestions() {
         fun r(s: String) = Assistant.routeName(s, manualOn = true)
         assertEquals("manual", r("áp suất lốp xe mình bao nhiêu"))
-        assertEquals("manual", r("đèn báo hình động cơ màu vàng nghĩa là gì"))
-        assertEquals("manual", r("bao lâu thì thay dầu máy"))
-        assertEquals("manual", r("làm sao để bật auto hold"))
+        assertEquals("manual", r("đèn báo hình động cơ màu vàng trên xe tôi nghĩa là gì"))
+        assertFalse(r("đèn báo hình động cơ màu vàng nghĩa là gì") == "manual")
+        assertEquals("manual", r("chiếc Elantra N Line bao lâu thì thay dầu máy"))
+        assertEquals("manual", r("sách hướng dẫn nói gì về cầu chì"))
+        assertEquals("manual", r("làm sao để bật auto hold trên xe mình"))
         assertEquals("manual", r("xe mình công suất bao nhiêu"))
         assertFalse(r("đọc tin về hộp số ly hợp kép") == "manual")
         assertFalse(r("từ đây tới Hội An bao xa") == "manual")
@@ -40,7 +42,10 @@ class ManualTest {
     }
 
     @Test fun webAskAndGearWords() {
-        assertEquals("manual", Assistant.routeName("Hãy tìm trên mạng, hộp số S có nghĩa là gì? Nó khác hộp số D điểm nào?", manualOn = true))
+        assertEquals("live", Assistant.routeName("Hãy tìm trên mạng, hộp số S có nghĩa là gì? Nó khác hộp số D điểm nào?", manualOn = true))
+        assertEquals("manual", Assistant.routeName("Hãy kiểm tra thông tin trên mạng, hộp số S trên xe tôi là gì", manualOn = true))
+        assertTrue(Assistant.WEB_ASK.containsMatchIn(Assistant.fold("hãy kiểm tra thông tin trên mạng")))
+        assertEquals("live", Assistant.routeName("hãy kiểm tra thông tin trên mạng giá vé tàu tết", manualOn = true))
         assertEquals("Hyundai Elantra N Line 2024 hộp số S có nghĩa là gì? Nó khác hộp số D điểm nào", ManualStore.webQuery("Hãy tìm trên mạng, hộp số S có nghĩa là gì? Nó khác hộp số D điểm nào?"))
         assertEquals("manual", Assistant.routeName("Hộp số S trên xe tôi có nghĩa là gì?", manualOn = true))
         assertTrue(ManualStore.expand("Hộp số S trên xe tôi có nghĩa là gì?").contains("Drive Sporty"))
