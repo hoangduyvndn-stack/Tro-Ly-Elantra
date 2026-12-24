@@ -108,7 +108,7 @@ class ManualStore(private val ctx: Context) {
 
         /** Câu hỏi về chính chiếc xe: cách dùng, đèn báo, bảo dưỡng, thông số… */
         val CAR_Q = Regex(
-            "\\b(so tay|sach huong dan|huong dan su dung|ap suat lop|lop (xe|du phong|truoc|sau)|thay lop|va lop|non hoi|bom lop|tpms|" +
+            "\\b(so tay|sach huong dan|so (s|d|p|r|n|the thao)|che do ds|huong dan su dung|ap suat lop|lop (xe|du phong|truoc|sau)|thay lop|va lop|non hoi|bom lop|tpms|" +
                 "dau (may|dong co|hop so|phanh)|nhot|thay dau|nuoc lam mat|nuoc rua kinh|den bao|den canh bao|den (vang|do) (tren|o) (dong ho|taplo|ta lo)|" +
                 "bao dong|cau chi|bao duong|bao tri|bugi|ac quy|binh xang|xang (gi|may|ron|bao nhieu)|dung xang|che do lai|drive mode|" +
                 "sport|eco mode|smart mode|nut (nay|do|tren vo lang|o vo lang)|vo lang|phanh tay|phanh dien tu|epb|auto hold|giu phanh|" +
@@ -125,13 +125,45 @@ class ManualStore(private val ctx: Context) {
 
         fun isCarQuestion(n: String): Boolean = CAR_Q.containsMatchIn(n) || (HOWTO.containsMatchIn(n) && PART.containsMatchIn(n))
 
+        const val NOT_IN_BOOK = "KHONG_CO_TRONG_SACH"
+
         const val SYSTEM = "Bạn là chiếc xe Hyundai Elantra N Line 2024 đang trả lời chủ xe bằng giọng nói, dựa trên sổ tay hướng dẫn sử dụng. " +
             "Xe có động cơ Smartstream G1.6 T-GDi, hộp số ly hợp kép 7 cấp (DCT), bản N Line (sách gọi là \"Dòng N\"), lốp 235/40 R18. " +
             "Sổ tay in chung cho nhiều phiên bản: khi đoạn trích nêu nhiều động cơ, hộp số hay loại xe, chỉ dùng số liệu của G1.6 T-GDi, hộp số ly hợp kép, Dòng N. " +
             "Đoạn trích ghi [Trang Catalogue] là catalogue chính hãng bản N Line, là nguồn ưu tiên: kiểm tra nó trước, khi catalogue và sổ tay khác nhau thì theo catalogue. " +
-            "Chỉ dựa vào các đoạn trích được đưa. Nếu đoạn trích không nói tới điều được hỏi, trả lời đúng một câu rằng sổ tay không nói về việc đó, không đoán. " +
+            "Có thể có thêm phần Kết quả tìm trên mạng: dùng nó để bổ sung điều sách không ghi, hoặc để đối chiếu. Thông số của xe thì tin catalogue trước, rồi sổ tay, mạng sau cùng; " +
+            "nếu mạng nói khác sách thì nói rõ hai bên khác nhau và chọn theo sách, trừ khi sách không ghi. Kết quả mạng có thể nói về bản xe khác hay thị trường khác, chỉ lấy điều đúng cho bản N Line 1.6 T-GDi ở Việt Nam. " +
+            "Ghi nguồn: (trang 2-12), (theo catalogue) hoặc (theo thông tin trên mạng). " +
+            "Chỉ dựa vào các đoạn được đưa. Nếu cả sách lẫn kết quả mạng đều không trả lời được câu hỏi, chỉ viết đúng một chữ: $NOT_IN_BOOK " +
             "Trả lời bằng tiếng Việt, 1 đến 3 câu ngắn để đọc to khi đang lái, vào thẳng ý chính, xưng em gọi anh, " +
-            "không dùng gạch đầu dòng hay ký hiệu. Cuối câu trả lời ghi nguồn dạng: (trang 2-12), hoặc (theo catalogue). Giữ nguyên lời cảnh báo an toàn quan trọng nếu có."
+            "không dùng gạch đầu dòng hay ký hiệu. Cuối câu trả lời ghi nguồn. Giữ nguyên lời cảnh báo an toàn quan trọng nếu có."
+
+        const val GENERAL_SYSTEM = "Bạn là chiếc xe Hyundai Elantra N Line 2024 (bản Việt Nam, động cơ Smartstream G1.6 T-GDi 204 PS, hộp số ly hợp kép 7 cấp, lốp 235/40 R18) đang trả lời chủ xe bằng giọng nói. " +
+            "Sổ tay hướng dẫn và catalogue không ghi điều được hỏi. Mở đầu bằng: Sổ tay không ghi, theo hiểu biết chung thì… rồi trả lời theo hiểu biết chung về xe hơi và dòng xe này. " +
+            "Không bịa số liệu, tên hãng hay thông số cụ thể của riêng chiếc xe; không chắc thì nói không chắc và gợi ý cách tự kiểm tra hoặc hỏi đại lý. " +
+            "Tiếng Việt, 1 đến 3 câu ngắn để đọc to khi đang lái, xưng em gọi anh, không dùng gạch đầu dòng hay ký hiệu."
+
+        /** Thêm chữ đồng nghĩa cho cách anh hay nói ("số S", "số thể thao"…) để tìm đúng đoạn trong sách. */
+        fun expand(q: String): String {
+            val n = Assistant.fold(q.lowercase())
+            val extra = buildList {
+                if (Regex("\\b(so|hop so|can so|che do|vi tri)( la)? s\\b|\\bds\\b|\\bso the thao\\b").containsMatchIn(n)) add("chế độ Ds Drive Sporty thể thao sang số sàn")
+                if (Regex("\\b(so|hop so|can so|vi tri)( la)? d\\b").containsMatchIn(n)) add("D Lái vị trí cần số")
+                if (Regex("\\b(so|hop so|can so|vi tri)( la)? (p|r|n)\\b").containsMatchIn(n)) add("vị trí cần số P Đỗ R Lùi N Mo")
+                if (Regex("\\b(so tay|so san|lay so|lay chuyen so|\\+ -)\\b").containsMatchIn(n)) add("chế độ sang số sàn lẫy chuyển số")
+                if (Regex("\\b(hang lop|thuong hieu lop|loai lop|lop gi|lop hieu)\\b").containsMatchIn(n)) add("lốp nhãn thành bên lốp")
+            }
+            return if (extra.isEmpty()) q else q + " " + extra.joinToString(" ")
+        }
+
+        /** Câu tra mạng: bỏ lời dặn "tìm trên mạng", thêm tên xe để ra đúng dòng xe. */
+        fun webQuery(utterance: String): String {
+            val q = utterance.trim().trimEnd('?', '.', '!')
+                .replace(Regex("(?i)(hãy|em|giúp|anh|cho)?\\s*(tìm|tra|tra cứu)( kiếm)?( trên| lên)? (mạng|google|internet)( giúp)?( anh)?[,:]?\\s*"), "")
+                .replace(Regex("(?i)\\b(xe (của )?(tôi|anh|mình)|trên xe)\\b"), "")
+                .replace(Regex("\\s+"), " ").trim()
+            return "Hyundai Elantra N Line 2024 $q"
+        }
 
         /** Gom các đoạn tìm được thành phần ngữ cảnh, giới hạn độ dài. */
         fun context(hits: List<Hit>, budget: Int = 6000): String = buildString {

@@ -39,6 +39,14 @@ class ManualTest {
         assertEquals("llm", Assistant.routeName("áp suất lốp xe mình bao nhiêu", manualOn = false).let { if (it == "manual") "x" else "llm" })
     }
 
+    @Test fun webAskAndGearWords() {
+        assertEquals("manual", Assistant.routeName("Hãy tìm trên mạng, hộp số S có nghĩa là gì? Nó khác hộp số D điểm nào?", manualOn = true))
+        assertEquals("Hyundai Elantra N Line 2024 hộp số S có nghĩa là gì? Nó khác hộp số D điểm nào", ManualStore.webQuery("Hãy tìm trên mạng, hộp số S có nghĩa là gì? Nó khác hộp số D điểm nào?"))
+        assertEquals("manual", Assistant.routeName("Hộp số S trên xe tôi có nghĩa là gì?", manualOn = true))
+        assertTrue(ManualStore.expand("Hộp số S trên xe tôi có nghĩa là gì?").contains("Drive Sporty"))
+        assertEquals("Hộp cầu chì ở đâu", ManualStore.expand("Hộp cầu chì ở đâu"))
+    }
+
     @Test fun pagesSpokenClearly() {
         assertEquals("Dạ, 2,3 bar (trang 2 gạch 12).", ManualStore.speakablePages("Dạ, 2,3 bar (trang 2-12)."))
     }

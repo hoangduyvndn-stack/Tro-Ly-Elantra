@@ -460,22 +460,52 @@ class Assistant(
 
     // ---------------- Sổ tay xe ----------------
 
-    /** Hỏi về chiếc xe: tìm đoạn trong sổ tay anh đã nạp, Gemini → E4B trả lời kèm số trang. */
+    /**
+     * Hỏi về chiếc xe: catalogue + sổ tay anh đã nạp, cùng lúc tra trên mạng (nếu bật tra cứu mạng) để bổ sung và đối chiếu.
+     * Thông số: catalogue trước, sổ tay sau, mạng sau cùng; lệch nhau thì nói rõ. Không có gì thì trả lời theo hiểu biết chung và nói rõ.
+     */
     private fun manualAnswer(utterance: String) {
         speaker.begin(streaming = true)
         onText("…")
         job = scope.launch {
-            val hits = withContext(Dispatchers.Default) { app.manual.search(utterance, 5) }
-            AiLog.add("Sổ tay", "tìm: $utterance", hits.joinToString(", ") { "trang ${it.chunk.page} (%.1f)".format(it.score) }.ifBlank { "không thấy đoạn nào" })
-            val text = if (hits.isEmpty() || hits[0].score < 2.0) {
-                AppConfig.fill("Dạ, sổ tay của xe không nói về chuyện này ạ.")
-            } else {
-                val prompt = "Đoạn trích sổ tay:\n" + ManualStore.context(hits, 7000) +
-                    "Câu hỏi của chủ xe (nhận dạng giọng nói, có thể nghe nhầm): \"$utterance\""
-                val wait = AppConfig.int("gemini_cho_ms", 2500).toLong().coerceIn(4000, 15000)
-                brainAsk("sổ tay xe", ManualStore.SYSTEM, prompt, 260, wait, 40_000)?.trim()?.takeIf { it.isNotBlank() }
-                    ?: AppConfig.fill("Dạ, {xung} chưa hỏi được AI, nhưng " + (if (hits[0].chunk.priority) "catalogue có nói về việc này" else "sổ tay nói về việc này ở trang ${hits[0].chunk.page}") +
-                        (if (hits[0].chunk.title.isNotBlank()) ", mục ${hits[0].chunk.title}" else "") + " ạ.")
+            val n = fold(utterance.lowercase())
+            val webOn = AppConfig.bool("tra_cuu_mang")
+            val askedWeb = WEB_ASK.containsMatchIn(n)
+            // Tra mạng chạy song song với tìm trong sách; chậm quá thì bỏ (anh đang lái)
+            val web = if (webOn) async {
+                withTimeoutOrNull(if (askedWeb) 12_000L else 6_000L) {
+                    runCatching { tools.search(ManualStore.webQuery(utterance), readPages = 1) }.getOrNull()
+                }
+            } else null
+            val query = ManualStore.expand(utterance)
+            val hits = withContext(Dispatchers.Default) { app.manual.search(query, 5) }
+            val book = hits.takeIf { it.isNotEmpty() && it[0].score >= 2.0 }.orEmpty()
+            AiLog.add("Sổ tay", "tìm: $query", hits.joinToString(", ") { "trang ${it.chunk.page} (%.1f)".format(it.score) }.ifBlank { "không thấy đoạn nào" })
+            val webText = web?.await()?.takeIf { it.isNotBlank() }?.take(3000)
+            AiLog.add("Tra mạng", if (webText == null) "không có kết quả (hoặc quá lâu)" else "có kết quả để đối chiếu", webText?.take(300).orEmpty())
+            val wait = AppConfig.int("gemini_cho_ms", 2500).toLong().coerceIn(8000, 15000)
+            val ask = "Câu hỏi của chủ xe (nhận dạng giọng nói, có thể nghe nhầm): \"$utterance\""
+            var text: String? = null
+            if (book.isNotEmpty() || webText != null) {
+                fun prompt(bookBudget: Int, k: Int, webBudget: Int) = buildString {
+                    if (book.isNotEmpty()) append("Đoạn trích sổ tay và catalogue:\n").append(ManualStore.context(book.take(k), bookBudget))
+                    else append("Sổ tay và catalogue không có đoạn nào về câu này.\n\n")
+                    if (webText != null) append("Kết quả tìm trên mạng:\n").append(webText.take(webBudget)).append("\n\n")
+                    append(ask)
+                }
+                val out = brainAsk("sổ tay xe" + if (webText != null) " + mạng" else "", ManualStore.SYSTEM, prompt(6000, 5, 3000), 280, wait, 40_000,
+                    localPrompt = prompt(3000, 3, 1200))?.trim()
+                text = when {
+                    out.isNullOrBlank() -> if (book.isEmpty()) null else AppConfig.fill("Dạ, {xung} chưa hỏi được AI, nhưng " +
+                        (if (book[0].chunk.priority) "catalogue có nói về việc này" else "sổ tay nói về việc này ở trang ${book[0].chunk.page}") +
+                        (if (book[0].chunk.title.isNotBlank()) ", mục ${book[0].chunk.title.lowercase()}" else "") + " ạ.")
+                    out.contains(ManualStore.NOT_IN_BOOK) -> null
+                    else -> out
+                }
+            }
+            if (text == null) {
+                val general = brainAsk("hỏi về xe (ngoài sổ tay)", ManualStore.GENERAL_SYSTEM, ask, 220, wait, 30_000)?.trim()
+                text = general?.takeIf { it.isNotBlank() } ?: AppConfig.fill("Dạ, sổ tay của xe không nói về chuyện này ạ.")
             }
             onText(text); speaker.append(ManualStore.speakablePages(text)); speaker.endStream()
         }
@@ -556,7 +586,7 @@ class Assistant(
      * Việc nhỏ cho AI chính: Gemini trước (câu hỏi riêng, không lẫn hội thoại), lỗi hoặc quá [geminiMs] thì Gemma E4B
      * (hoặc mô hình quản gia đang bật). Trả null nếu không AI nào làm được kịp. Ghi nhật ký AI nào làm, mất bao lâu.
      */
-    private suspend fun brainAsk(what: String, system: String, prompt: String, maxTokens: Int, geminiMs: Long, localMs: Long): String? {
+    private suspend fun brainAsk(what: String, system: String, prompt: String, maxTokens: Int, geminiMs: Long, localMs: Long, localPrompt: String = prompt): String? {
         val local = app.butler
         val localName = AiStatus.nameOf(app, local)
         if (app.gemini.usable) {
@@ -574,7 +604,7 @@ class Assistant(
         if (local.state.value !is LlmManager.State.Ready) return null
         val t1 = System.currentTimeMillis()
         return try {
-            withTimeoutOrNull(localMs) { local.oneShot(system, prompt, maxTokens = maxTokens) }
+            withTimeoutOrNull(localMs) { local.oneShot(system, localPrompt, maxTokens = maxTokens) }
                 .also { AiLog.add(localName, if (it == null) "$what: quá lâu, bỏ qua" else what, "${secs(t1)}: ${it?.replace('\n', ' ')?.take(140).orEmpty()}") }
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
@@ -1155,6 +1185,8 @@ class Assistant(
         internal val WEATHER = Regex("thoi tiet|troi (co |dang |se )?(mua|nang|lanh|nong|am|dep|ret)|co mua (khong|ko)|\\bmua khong\\b|du bao (thoi tiet|mua|bao)|nhiet do (ngoai troi|hom nay|ngay mai|bay gio|hien tai|o |tai )|(hom nay|ngay mai|bay gio|ngoai troi)\\b.*\\bbao nhieu do\\b")
         internal val TRAFFIC = Regex("giao thong|ket xe|ket duong|tac duong|un tac|tac nghen|tai nan|ngap (nuoc|duong)|duong .*(the nao|ra sao|thong thoang|dong khong|co ket)|cao toc .*(the nao|ra sao)")
         internal val LIVE = Regex("gia (xang|dau|vang|usd|do la|bac|bitcoin|ca phe|tieu)|ty gia|ket qua (tran|xo so|bong da)|lich thi dau|ai thang|ti so|ty so|(hom nay|bay gio|hien nay|luc nay).*(gia|bao nhieu|ket qua|dien ra|xay ra|mo cua|dong cua)|tra (cuu|tren mang|google)|tim (tren mang|giup)")
+        /** Anh dặn rõ là tìm trên mạng: không trả lời bằng sổ tay. */
+        internal val WEB_ASK = Regex("\\b(tra (cuu )?(tren )?(mang|google|internet)|tim (kiem )?(tren )?(mang|google|internet)|len mang|search)\\b")
         private val NAVIGATE = Regex("chi duong|dan duong|mo ban do|mo google map|dan duong")
         private const val MAX_TITLE_WORDS = 20
         private val SINGLE_PICK = Regex("\\b(chon|doc|nghe|mo) (bai|tin)\\b(?! cac)|\\bbai (ve|noi ve)")
