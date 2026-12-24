@@ -133,7 +133,7 @@ class ManualStore(private val ctx: Context) {
             "Đoạn trích ghi [Trang Catalogue] là catalogue chính hãng bản N Line, là nguồn ưu tiên: kiểm tra nó trước, khi catalogue và sổ tay khác nhau thì theo catalogue. " +
             "Có thể có thêm phần Kết quả tìm trên mạng: dùng nó để bổ sung điều sách không ghi, hoặc để đối chiếu. Thông số của xe thì tin catalogue trước, rồi sổ tay, mạng sau cùng; " +
             "nếu mạng nói khác sách thì nói rõ hai bên khác nhau và chọn theo sách, trừ khi sách không ghi. Kết quả mạng có thể nói về bản xe khác hay thị trường khác, chỉ lấy điều đúng cho bản N Line 1.6 T-GDi ở Việt Nam. " +
-            "Ghi nguồn: (trang 2-12), (theo catalogue) hoặc (theo thông tin trên mạng). " +
+            "Ghi nguồn: (trang 2-12), (theo catalogue) hoặc (theo mạng). " +
             "Chỉ dựa vào các đoạn được đưa. Nếu cả sách lẫn kết quả mạng đều không trả lời được câu hỏi, chỉ viết đúng một chữ: $NOT_IN_BOOK " +
             "Trả lời bằng tiếng Việt, 1 đến 3 câu ngắn để đọc to khi đang lái, vào thẳng ý chính, xưng em gọi anh, " +
             "không dùng gạch đầu dòng hay ký hiệu. Cuối câu trả lời ghi nguồn. Giữ nguyên lời cảnh báo an toàn quan trọng nếu có."

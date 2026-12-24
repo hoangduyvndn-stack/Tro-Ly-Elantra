@@ -147,7 +147,7 @@ class WebTools(private val context: Context) {
             "&timezone=auto&wind_speed_unit=kmh"
         val o = JSONObject(get(url))
         val c = o.getJSONObject("current")
-        val sb = StringBuilder("Thời tiết tại ${p.name} (Open-Meteo, lúc ${c.optString("time").substringAfter('T')}): ")
+        val sb = StringBuilder("Thời tiết tại ${p.name} (lúc ${c.optString("time").substringAfter('T')}): ")
         sb.append("${describe(c.optInt("weather_code"))}, ${c.optDouble("temperature_2m").fmt()} độ C, cảm giác như ${c.optDouble("apparent_temperature").fmt()} độ, ")
         sb.append("độ ẩm ${c.optInt("relative_humidity_2m")} phần trăm, gió ${c.optDouble("wind_speed_10m").fmt()} km/h, mưa hiện tại ${c.optDouble("precipitation")} mm.\n")
         o.optJSONObject("hourly")?.let { h ->

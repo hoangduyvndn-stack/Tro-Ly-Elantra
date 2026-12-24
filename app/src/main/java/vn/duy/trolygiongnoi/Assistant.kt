@@ -438,7 +438,7 @@ class Assistant(
             Web.TRAFFIC -> AppConfig.fill("Dạ, {xung} xem tình hình giao thông liền.")
             Web.LIVE -> AppConfig.fill("Dạ, để {xung} tra trên mạng.")
         }
-        askLlm(utterance, withNews = false, fresh = true, intro = intro, fetch = {
+        askLlm(utterance, withNews = false, fresh = true, intro = intro, timeLead = kind == Web.WEATHER, fetch = {
             val (place, query) = extractQuery(utterance)
             when (kind) {
                 Web.WEATHER -> tools.weather(place)
@@ -913,6 +913,7 @@ class Assistant(
         question: String, withNews: Boolean, fresh: Boolean = false, display: String? = null,
         model: LlmManager = app.butler,
         intro: String? = null,
+        timeLead: Boolean = false,
         fetch: (suspend () -> String)? = null,
     ) {
         // Trò chuyện / quản gia: thử Gemini trên mạng trước, không kịp thì Gemma trên máy
@@ -951,7 +952,8 @@ class Assistant(
                         "(Lúc này không tra được trên mạng. Hãy trả lời ngay bằng hiểu biết sẵn có của bạn, ngắn gọn, đúng trọng tâm. " +
                             "Chỉ khi thông tin có thể đã thay đổi theo ngày (giá cả, thời tiết, tin tức) thì nói thêm đúng một câu ngắn là chưa kiểm tra được trên mạng.)\n$prompt"
                     else "Thông tin vừa tra cứu trên mạng lúc ${tools.stamp()}:\n$data\n\n" +
-                        "Dựa vào thông tin trên để trả lời. Nói rõ là theo thông tin lúc mấy giờ, từ nguồn nào. " +
+                        "Dựa vào thông tin trên để trả lời. Không nói tên nguồn hay trang web đã tham khảo, không nói năm. " +
+                        (if (timeLead) "Mở đầu thật ngắn bằng giờ và ngày, đúng dạng: Lúc 13 giờ 49, ngày 24 tháng 12, rồi vào thẳng nội dung. " else "") +
                         "Ưu tiên thông tin vừa tra; nếu chưa đủ thì bổ sung bằng hiểu biết của bạn. Trả lời gọn, vào thẳng ý chính.\n$prompt"
                 }
                 fun tidy(x: String) = if (display == null) AppConfig.stripName(sanitize(x)) else sanitize(x)
